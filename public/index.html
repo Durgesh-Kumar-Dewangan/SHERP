@@ -98,11 +98,11 @@ input[type=text],input[type=password],select,textarea{background:var(--bg);borde
 .tabs{display:flex;flex-wrap:wrap;border-radius:22px}.tabs button{padding:5px 9px;letter-spacing:.05em}
 .chip.svc{display:inline-flex;align-items:center;gap:0}.chip.svc.completed{background:var(--bg);color:var(--ink);border-color:var(--bd);font-weight:500}.chip.svc:before{content:"";width:7px;height:7px;border-radius:50%;background:var(--lime);margin-right:7px;box-shadow:0 0 0 1px rgba(0,0,0,.25)}.chip.svc.failed:before{background:#e5484d;box-shadow:none}
 .wm{font-size:clamp(90px,21vw,300px)}
-#login{position:fixed;inset:0;z-index:20;background:var(--bg);display:grid;place-items:center;padding:20px;overflow:auto}.lg{width:100%;max-width:400px;background:var(--sf);border-radius:26px;padding:28px}:root[data-theme=dark] .lg{border:1px solid var(--bd)}
+[hidden]{display:none!important}#login{position:fixed;inset:0;z-index:20;background:var(--bg);display:grid;place-items:center;padding:20px;overflow:auto}.lg{width:100%;max-width:400px;background:var(--sf);border-radius:26px;padding:28px}:root[data-theme=dark] .lg{border:1px solid var(--bd)}
 </style></head><body>
 <aside id="side"><div class="brand"><div class="logo"><i data-i="refresh"></i></div><span class="lb">SHERP<small style="display:block;font-weight:400;color:#8b909a;font-size:11px;letter-spacing:.02em">Self-Healing ERP</small></span></div><nav id="nav"></nav>
 <div class="rolechip lb" id="chip"></div>
-<button class="sb" data-k="collapse"><i data-i="collapse"></i><span class="lb">Collapse</span></button></aside>
+<button class="sb" data-k="collapse" aria-label="Toggle sidebar"><i data-i="collapse"></i><span class="lb">Collapse</span></button></aside>
 <main><header><h1 id="title"></h1><span class="pill neu" id="hp">connecting…</span><span class="sp"></span>
 <label for="role" id="rolelbl" style="margin:0">Acting as</label><select id="role" style="width:auto"><option value="dev-viewer">Viewer</option><option value="dev-operator" selected>Operator</option><option value="dev-approver">Approver</option><option value="dev-admin">Admin</option><option value="custom">Custom token…</option></select><input type="password" id="ctok" placeholder="Bearer token" style="width:150px;display:none" aria-label="Custom token">
 <button class="btn" id="signout" data-k="signout" style="display:none">Sign out</button><button class="btn" data-k="theme"><i data-i="theme"></i> Theme</button></header><div id="view"></div></main>
@@ -117,11 +117,12 @@ const PL={db_pool:'Database pool exhausted',db_down:'Database unreachable',const
 const sbMode=()=>S.cfg&&S.cfg.auth_mode==='supabase',tok=()=>sbMode()?(S.sess&&S.sess.access_token)||'':S.tok;
 async function sbAuth(path,body){const r=await fetch(S.cfg.supabase_url.replace(/\/$/,'')+'/auth/v1/'+path,{method:'POST',headers:{apikey:S.cfg.supabase_anon_key,'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json().catch(()=>({}));if(!r.ok){const code=d.error_code||d.code||'';if(r.status===429)throw new Error('Too many requests. Please try again later.');if(code==='email_not_confirmed')throw new Error('Please confirm your email before signing in.');if(code==='weak_password')throw new Error('Please choose a stronger password.');if(r.status>=500)throw new Error('The sign-in service is temporarily unavailable. Please try again.');throw new Error(path.startsWith('signup')?'Unable to create an account. Check your email and password and try again.':'Invalid email or password.')}return d}
 function setSess(d){S.sess={access_token:d.access_token,refresh_token:d.refresh_token};sessionStorage.sess=JSON.stringify(S.sess)}
-async function refresh(){try{if(!S.sess||!S.sess.refresh_token)return false;setSess(await sbAuth('token?grant_type=refresh_token',{refresh_token:S.sess.refresh_token}));return true}catch(e){return false}}
-function logout(msg){S.sess=null;sessionStorage.removeItem('sess');S.me={role:'viewer',name:'?'};showLogin(msg)}
-async function call(p,o={}){const r=await fetch('/api/v1'+p,{method:o.m||'GET',headers:{Authorization:'Bearer '+tok(),'Content-Type':'application/json'},body:o.b?JSON.stringify(o.b):undefined});
- if(r.status===401&&sbMode()&&!o._r){if(await refresh())return call(p,{...o,_r:1});logout('Your session expired. Please sign in again.');throw new Error('Signed out')}
- if(r.status===204)return null;const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(typeof d.detail==='string'?d.detail:'Request failed ('+r.status+')');return d}
+async function refresh(){try{if(!S.sess||!S.sess.refresh_token)return false;const session=S.sess,d=await sbAuth('token?grant_type=refresh_token',{refresh_token:session.refresh_token});if(S.sess!==session)return false;setSess(d);return true}catch(e){return false}}
+function logout(msg){const token=S.sess?.access_token;S.authGeneration=(S.authGeneration||0)+1;S.sess=null;sessionStorage.removeItem('sess');Object.assign(S,{me:{role:'viewer',name:'?'},route:'overview',sel:null,d:null,inc:[],stats:null,appr:[],apprAll:[],svc:[],aud:[],kb:[],set:null,pc:0});$('#view').replaceChildren();$('#nav').replaceChildren();$('#chip').replaceChildren();showLogin(msg);if(token&&sbMode())fetch(S.cfg.supabase_url.replace(/\/$/,'')+'/auth/v1/logout',{method:'POST',headers:{apikey:S.cfg.supabase_anon_key,Authorization:'Bearer '+token}}).catch(()=>{})}
+async function call(p,o={}){const generation=S.authGeneration||0,r=await fetch('/api/v1'+p,{method:o.m||'GET',headers:{Authorization:'Bearer '+tok(),'Content-Type':'application/json'},body:o.b?JSON.stringify(o.b):undefined});
+ if(generation!==(S.authGeneration||0))throw new Error('Signed out');
+ if(r.status===401&&sbMode()&&!o._r){if(await refresh())return call(p,{...o,_r:1});if(generation===(S.authGeneration||0))logout('Your session expired. Please sign in again.');throw new Error('Signed out')}
+ if(r.status===204)return null;const d=await r.json().catch(()=>({}));if(generation!==(S.authGeneration||0))throw new Error('Signed out');if(!r.ok)throw new Error(typeof d.detail==='string'?d.detail:'Request failed ('+r.status+')');return d}
 function toast(m,e){const t=document.createElement('div');t.className='toast'+(e?' e':'');t.setAttribute('role',e?'alert':'status');t.textContent=m;document.body.append(t);setTimeout(()=>t.remove(),3800)}
 const tm=ts=>ts?new Date(ts+(/Z|\+/.test(ts)?'':'Z')).toLocaleTimeString():'';const ago=ts=>{const m=Math.max(0,Math.round((Date.now()-new Date(ts+'Z'))/6e4));return m<60?m+'m ago':m<1440?Math.round(m/60)+'h ago':Math.round(m/1440)+'d ago'};
 const sevP=(s,r)=>`<span class="pill s${s}" title="${esc(r||'')}">SEV-${s}</span>`;
@@ -142,7 +143,7 @@ function states(d){const o={};NODES.forEach(n=>o[n.id]=nstate(d,n.id));if(S.busy
 /* ---------- data ---------- */
 async function loadDetail(){if(!S.sel){S.d=null;return}const i=S.sel,g=p=>call(`/incidents/${i}${p}`);
  const [inc,audit,rems,an,rec,logs,evi]=await Promise.all([g(''),g('/audit'),g('/remediation'),g('/analysis'),g('/recovery'),g('/logs'),g('/evidence')]);S.d={inc,audit,rems,an,rec,logs,evi}}
-async function load(){try{const m=await call('/me');S.me=m;S.online=true;const r=S.route;
+async function load(){const generation=S.authGeneration||0;try{const m=await call('/me');S.me=m;S.online=true;const r=S.route;
  if(['overview','incidents'].includes(r)){[S.inc,S.stats]=await Promise.all([call('/incidents'),call('/stats')])}
  if(r==='overview'){[S.aud,S.svc,S.appr]=await Promise.all([call('/audit?limit=8'),call('/services'),call('/approvals/pending')])}
  if(r==='studio'||r==='incident'){if(!S.inc.length||r==='studio')S.inc=await call('/incidents');if(!S.sel&&S.inc.length)S.sel=S.inc[0].id;await loadDetail()}
@@ -151,7 +152,7 @@ async function load(){try{const m=await call('/me');S.me=m;S.online=true;const r
  if(r==='audit')S.aud=await call('/audit?limit=100');
  if(r==='kb')S.kb=S.kq?await call('/knowledge/search?q='+encodeURIComponent(S.kq)):await call('/runbooks');
  if(r==='ai'){if(can('admin')){S.set=await call('/ai/settings')}else S.set=null}
- S.pc=(await call('/approvals/pending')).length}catch(e){if(S.online===null||/fetch/i.test(e.message))S.online=false;toast(e.message,1)}render()}
+ S.pc=(await call('/approvals/pending')).length}catch(e){if(generation!==(S.authGeneration||0))return;if(S.online===null||/fetch/i.test(e.message))S.online=false;toast(e.message,1)}if(generation===(S.authGeneration||0))render()}
 /* ---------- views ---------- */
 const NAV=[['overview','Overview','layout'],['incidents','Incident Management','alert'],['studio','Workflow Studio','flow'],['approvals','Approvals','shield'],['kb','Knowledge Base','book'],['services','Services & Simulator','server'],['audit','Audit Logs','list'],['ai','AI Provider Settings','key']];
 const tl=a=>a.length?`<ul class="tl">${a.map(e=>`<li><b>${esc(e.event)}</b> <small>${esc(e.actor)}</small>${e.detail&&e.detail.rule?`<br><small>${esc(e.detail.rule)}</small>`:''}<div class="t">${tm(e.ts)}${e.incident_id?' · '+esc(e.incident_id):''}</div></li>`).join('')}</ul>`:'<div class="empty">No events yet.</div>';
@@ -243,7 +244,7 @@ function drawEdges(){const s=$('#edges');if(!s)return;const E=NODES.slice(1).map
  return `<path d="${d}" fill="none" stroke="${ok?'var(--done)':'var(--dot)'}" stroke-width="2" ${ok?'':'stroke-dasharray="5 4"'}/>`}).join('')}
 const view=()=>{const w=$('#world');if(w)w.style.transform=`translate(${S.pan[0]}px,${S.pan[1]}px) scale(${S.zoom})`};
 function render(){const r=S.route;$('#title').textContent=r==='incident'?'Incident':NAV.find(n=>n[0]===r).at(1);
- $('#nav').innerHTML=NAV.filter(n=>n[0]!=='ai'||can('admin')).map(n=>`<button data-r="${n[0]}" class="${n[0]===r||(r==='incident'&&n[0]==='incidents')?'on':''}">${ic(n[2])}<span class="lb">${n[1]}</span>${n[0]==='approvals'&&S.pc?`<span class="badge lb">${S.pc}</span>`:''}</button>`).join('');
+ $('#nav').innerHTML=NAV.filter(n=>n[0]!=='ai'||can('admin')).map(n=>`<button data-r="${n[0]}" aria-label="${n[1]}" class="${n[0]===r||(r==='incident'&&n[0]==='incidents')?'on':''}">${ic(n[2])}<span class="lb">${n[1]}</span>${n[0]==='approvals'&&S.pc?`<span class="badge lb">${S.pc}</span>`:''}</button>`).join('');
  const ch=$('#chip');if(ch)ch.innerHTML=`<b>${esc(S.me.name)}</b><br><small>${ROLEINFO[S.me.role][0]} · ${S.me.role}</small>`;const h=$('#hp');h.textContent=S.online?`API online · ${S.me.name} (${S.me.role})`:'API offline';h.className='pill '+(S.online?'good':'bad');
  if(document.activeElement&&['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)&&document.activeElement.id&&r!=='studio'&&r!=='overview'&&S._keep)return;
  if(S.keepForm){S.keepForm=false;return}$('#view').innerHTML=V[r]();drawEdges();if(r==='studio'&&!S.fitted&&$('#cv')&&$('#cv').clientWidth){S.zoom=Math.min(1,$('#cv').clientWidth/960,$('#cv').clientHeight/480);S.pan=[10,10];S.fitted=1}view();document.querySelectorAll('[data-i]').forEach(e=>e.outerHTML=ic(e.dataset.i))}
@@ -293,7 +294,7 @@ document.addEventListener('pointerup',()=>{if(dr&&dr.m){S.drag=true;setTimeout((
 document.addEventListener('wheel',e=>{if(e.target.closest('#cv')){e.preventDefault();S.zoom=Math.min(1.6,Math.max(.4,S.zoom+(e.deltaY<0?.08:-.08)));view()}},{passive:false});
 let rz;addEventListener('resize',()=>{clearTimeout(rz);rz=setTimeout(()=>{S.fitted=0;if(S.route==='studio')render()},200)});
 setInterval(()=>{const a=document.activeElement;if(!S.busy&&!document.hidden&&!(sbMode()&&!S.sess)&&!(a&&['INPUT','TEXTAREA'].includes(a.tagName))&&['overview','incidents','incident','studio','approvals','services','audit'].includes(S.route))load()},6000);
-function showLogin(msg){let l=$('#login');if(!l){l=document.createElement('div');l.id='login';document.body.append(l)}
+function showLogin(msg){$('#side').hidden=true;$('main').hidden=true;let l=$('#login');if(!l){l=document.createElement('div');l.id='login';document.body.append(l)}
  l.innerHTML=`<div class="lg"><div class="logo" style="margin-bottom:14px"><i data-i="refresh"></i></div><h2 class="big">Welcome to <span class="hl">SHERP</span></h2><p style="color:var(--mu);margin:6px 0 16px">Sign in to your private workspace. Your incidents, simulator and AI keys are only visible to you.</p>
  <label for="em">Email</label><input type="text" id="em" autocomplete="email"><label for="pw">Password</label><input type="password" id="pw" autocomplete="current-password">
  <p id="lgm" class="note" style="margin:12px 0 0;display:${msg?'block':'none'}">${esc(msg||'')}</p>
@@ -304,7 +305,7 @@ async function doAuth(kind){try{const email=$('#em').value.trim(),password=$('#p
  const callback=S.cfg.auth_redirect_url||new URL('/auth/callback',location.origin).href;
  const d=await sbAuth(kind==='signup'?'signup?redirect_to='+encodeURIComponent(callback):'token?grant_type=password',{email,password});
  if(!d.access_token)return lgMsg('If this address can be registered, check your email to confirm your account, then sign in.');
- setSess(d);$('#login')?.remove();S.route='overview';load()}catch(e){lgMsg(e.message)}}
+ S.authGeneration=(S.authGeneration||0)+1;setSess(d);$('#login')?.remove();$('#side').hidden=false;$('main').hidden=false;S.route='overview';load()}catch(e){lgMsg(e.message)}}
 async function boot(){try{const r=await fetch('/api/v1/config');if(!r.ok)throw new Error('Configuration unavailable');S.cfg=await r.json()}catch(e){return showLogin('The server is unavailable. Please try again later.')}
  if(sbMode()){$('#role').style.display=$('#rolelbl').style.display='none';$('#signout').style.display='';try{S.sess=JSON.parse(sessionStorage.sess||'null')}catch(e){}
   const fragment=new URLSearchParams(location.hash.slice(1));if(fragment.has('access_token')&&fragment.has('refresh_token')){setSess({access_token:fragment.get('access_token'),refresh_token:fragment.get('refresh_token')});history.replaceState(null,'','/')}else if(fragment.has('error')){history.replaceState(null,'','/');return showLogin('The confirmation link is invalid or expired. Please try again.')}
