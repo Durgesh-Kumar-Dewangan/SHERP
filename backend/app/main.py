@@ -72,12 +72,8 @@ def seed(db: Session):
 
 READY = [False]
 def init():
-    if os.getenv("AUTO_MIGRATE", "1") != "0": Base.metadata.create_all(engine)
-    if engine.dialect.name == "postgresql":    # Supabase exposes public tables through its REST API: lock them so the anon key can never read them
-        try:
-            with engine.begin() as cx:
-                for t in Base.metadata.tables: cx.execute(text(f'ALTER TABLE "{t}" ENABLE ROW LEVEL SECURITY'))
-        except Exception as e: log.warning(f"could not enable RLS: {type(e).__name__}")
+    if engine.dialect.name == "sqlite" and os.getenv("AUTO_MIGRATE", "1") != "0":
+        Base.metadata.create_all(engine)
     with SessionLocal() as db: seed(db)
     READY[0] = True
 
@@ -493,8 +489,11 @@ def me(u=Depends(auth())): return {k: u[k] for k in ("name", "role", "email") if
 def public_config():
     """Public, non-secret settings the UI needs before sign-in. The Supabase anon key is designed to be public."""
     sb = auth_mode() == "supabase"
-    return dict(auth_mode=auth_mode(), supabase_url=os.getenv("SUPABASE_URL") if sb else None, supabase_anon_key=os.getenv("SUPABASE_ANON_KEY") if sb else None,
-                hosted=prov.hosted(), self_approval=self_approval())
+    config = dict(auth_mode=auth_mode(), supabase_url=os.getenv("SUPABASE_URL") if sb else None, supabase_anon_key=os.getenv("SUPABASE_ANON_KEY") if sb else None,
+                  hosted=prov.hosted(), self_approval=self_approval())
+    if sb and os.getenv("NEXT_PUBLIC_DEV_SUPABASE_REDIRECT_URL"):
+        config["auth_redirect_url"] = os.environ["NEXT_PUBLIC_DEV_SUPABASE_REDIRECT_URL"]
+    return config
 
 class DrillIn(BaseModel): pattern: str
 @app.post("/api/v1/simulator/drill", status_code=201)
@@ -520,4 +519,8 @@ def auto_respond(id: str, db: Session = Depends(get_db), u=Depends(auth("operato
     return dict(message=msg, awaiting_approval=waiting, verification=v)
 
 STATIC = Path(__file__).resolve().parent.parent.parent / "public"
-if STATIC.exists() and not os.getenv("VERCEL"): app.mount("/", StaticFiles(directory=STATIC, html=True), name="ui")   # must stay last
+if STATIC.exists() and not os.getenv("VERCEL"):
+    from fastapi.responses import FileResponse
+    @app.get("/auth/callback")
+    def auth_callback(): return FileResponse(STATIC / "index.html")
+    app.mount("/", StaticFiles(directory=STATIC, html=True), name="ui")   # must stay last
