@@ -82,6 +82,7 @@ def test_rejection_blocks_execution(c):
     i = mk(c); investigate(c, i["id"]); rid = c.get(f"/api/v1/incidents/{i['id']}/remediation", headers=H("viewer")).json()[0]["id"]
     c.post(f"/api/v1/remediation/{rid}/execute", headers=H("operator")); aid = c.get("/api/v1/approvals/pending", headers=H("viewer")).json()[0]["id"]
     assert c.post(f"/api/v1/approvals/{aid}/decision", json=dict(decision="reject"), headers=H("approver")).json()["remediation"]["status"] == "rejected"
+    assert c.get(f"/api/v1/incidents/{i['id']}", headers=H("viewer")).json()["status"] == "escalated"
     assert c.post(f"/api/v1/remediation/{rid}/execute", headers=H("operator")).status_code == 409
     assert c.get("/api/v1/simulator/state", headers=H("viewer")).json()["purchase-order"]["healthy"] is True
 
@@ -126,12 +127,32 @@ def test_failed_approved_action_cannot_reuse_approval(c):
     c.post("/api/v1/simulator/transient/5", headers=H("admin"))
     result = c.post(f"/api/v1/approvals/{approval['id']}/decision", json=dict(decision="approve"), headers=H("approver")).json()
     assert result["remediation"]["status"] == "failed"
+    assert result["verification"]["result"] == "verification_failed"
     assert c.post(f"/api/v1/remediation/{result['remediation']['id']}/execute", headers=H("operator")).status_code == 409
     assert c.get(f"/api/v1/incidents/{i['id']}", headers=H("viewer")).json()["status"] == "escalated"
 
 def test_verification_never_claims_success_without_execution(c):
     i = mk(c); assert c.post(f"/api/v1/incidents/{i['id']}/verify", headers=H("operator")).json()["result"] == "awaiting_investigation"
     assert c.patch(f"/api/v1/incidents/{i['id']}", json=dict(status="resolved"), headers=H("operator")).status_code == 409
+
+def test_approval_verifies_recovery_without_browser(c):
+    i = c.post("/api/v1/simulator/drill", json=dict(pattern="db_pool"), headers=H("operator")).json()
+    c.post(f"/api/v1/incidents/{i['id']}/auto-respond", headers=H("operator"))
+    approval = c.get("/api/v1/approvals/pending", headers=H("viewer")).json()[0]
+    result = c.post(f"/api/v1/approvals/{approval['id']}/decision", json=dict(decision="approve"), headers=H("approver")).json()
+    assert result["verification"]["result"] == "resolved"
+    assert c.get(f"/api/v1/incidents/{i['id']}", headers=H("viewer")).json()["status"] == "resolved"
+
+
+def test_healthy_baseline_is_not_proof_of_recovery(c):
+    i = mk(c); investigate(c, i["id"])
+    rid = c.get(f"/api/v1/incidents/{i['id']}/remediation", headers=H("viewer")).json()[0]["id"]
+    c.post(f"/api/v1/remediation/{rid}/execute", headers=H("operator"))
+    approval = c.get("/api/v1/approvals/pending", headers=H("viewer")).json()[0]
+    result = c.post(f"/api/v1/approvals/{approval['id']}/decision", json=dict(decision="approve"), headers=H("approver")).json()
+    assert result["verification"]["result"] == "awaiting_investigation"
+    assert c.get(f"/api/v1/incidents/{i['id']}", headers=H("viewer")).json()["status"] == "investigating"
+
 
 def test_unfixable_incident_escalates(c):
     logs = "2026-12-04T10:00:00Z ERROR notification DNS resolution failed for smtp\n2026-12-04T10:00:01Z ERROR notification connection reset by peer"

@@ -305,7 +305,10 @@ def remediation_list(id: str, db: Session = Depends(get_db), u=Depends(auth())):
     get_inc(db, id, u); return [_rem_out(db, r) for r in db.scalars(select(Remediation).where(Remediation.incident_id == id).order_by(Remediation.id))]
 
 def run_rem(db, rem, actor):
-    if rem.service not in core.SERVICES: rem.status, rem.result = "failed", dict(error="precondition: service not registered"); return
+    if rem.service not in core.SERVICES:
+        rem.status, rem.result = "failed", dict(error="precondition: service not registered")
+        inc = get_inc(db, rem.incident_id); inc.status, inc.resolved_at = "escalated", None
+        audit(db, rem.incident_id, "system", "Incident escalated", dict(reason="Service is not registered; human investigation required")); return
     owner = get_inc(db, rem.incident_id).owner; sim = load_sim(db, owner); last = None
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try: before, after = sim.apply(rem.action, rem.service); break
@@ -378,8 +381,18 @@ def decide(id: int, b: DecisionIn, db: Session = Depends(get_db), u=Depends(auth
     claimed = db.execute(update(Remediation).where(Remediation.id == rem.id, Remediation.status == "awaiting_approval").values(status=next_status))
     if claimed.rowcount != 1: raise HTTPException(409, "Remediation is no longer awaiting approval")
     audit(db, ap.incident_id, u["name"], f"Approval {status}", dict(action=rem.action, note=b.note))
-    if b.decision == "approve": run_rem(db, rem, u["name"])
-    db.commit(); return dict(approval=row(ap), remediation=row(rem))
+    verification = None
+    if b.decision == "approve":
+        run_rem(db, rem, u["name"])
+        db.flush()
+        unfinished = db.scalar(select(func.count(Remediation.id)).where(
+            Remediation.incident_id == ap.incident_id,
+            Remediation.status.in_(["proposed", "awaiting_approval", "executing"])))
+        if not unfinished: verification = verify(ap.incident_id, db, u)
+    else:
+        inc = get_inc(db, ap.incident_id); inc.status, inc.resolved_at = "escalated", None
+        audit(db, ap.incident_id, "system", "Incident escalated", dict(reason="Remediation rejected; human investigation required"))
+    db.commit(); return dict(approval=row(ap), remediation=row(rem), verification=verification)
 
 # ---------- verification ----------
 @app.post("/api/v1/incidents/{id}/verify")
@@ -392,12 +405,13 @@ def verify(id: str, db: Session = Depends(get_db), u=Depends(auth("operator"))):
     elif not rem:
         v = Verification(incident_id=id, result="awaiting_investigation", summary="No executed remediation to verify; further investigation is needed.")
     else:
-        after = load_sim(db, inc.owner).health(inc.service); res = core.verify_result(rem.before, after)
+        after = load_sim(db, inc.owner).health(inc.service)
+        res = "verification_failed" if rem.action == "escalate" else core.verify_result(rem.before, after)
         v = Verification(incident_id=id, remediation_id=rem.id, result=res, before=rem.before, after=after,
                          summary=f"{res.replace('_', ' ')}: error rate {rem.before['error_rate']:.1%} -> {after['error_rate']:.1%}, latency {rem.before['latency_ms']}ms -> {after['latency_ms']}ms")
         if res == "resolved": inc.status, inc.resolved_at = "resolved", now()
-        elif res == "verification_failed": inc.status = "escalated"
-        else: inc.status = "investigating"
+        elif res == "verification_failed": inc.status, inc.resolved_at = "escalated", None
+        else: inc.status, inc.resolved_at = "investigating", None
     db.add(v); audit(db, id, u["name"], "Recovery verified", dict(result=v.result, summary=v.summary)); db.commit(); return row(v)
 @app.get("/api/v1/incidents/{id}/recovery")
 def recovery(id: str, db: Session = Depends(get_db), u=Depends(auth())):

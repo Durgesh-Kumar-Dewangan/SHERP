@@ -187,6 +187,7 @@ class Simulator:
     def restore(self, service, state): self.svc[service] = dict(state)
 
 def verify_result(before: dict, after: dict) -> str:
+    if before["healthy"] and before["error_rate"] < 0.02: return "awaiting_investigation"
     if after["healthy"] and after["error_rate"] < 0.02: return "resolved"
     if after["error_rate"] < before["error_rate"] * 0.8 or (not before["healthy"] and after["healthy"]): return "partially_resolved"
     return "verification_failed"
