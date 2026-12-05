@@ -116,6 +116,29 @@ def test_unfixable_incident_escalates(c):
     assert v["result"] == "verification_failed"                                    # escalate cannot heal; no false success
     assert c.get(f"/api/v1/incidents/{i['id']}", headers=H("viewer")).json()["status"] == "escalated"
 
+def test_verified_simulator_cases_support_future_plans_and_rollback_removes_them(c):
+    first = c.post("/api/v1/simulator/drill", json=dict(pattern="db_pool"), headers=H("operator")).json()
+    c.post(f"/api/v1/incidents/{first['id']}/auto-respond", headers=H("operator"))
+    approval = c.get("/api/v1/approvals/pending", headers=H("viewer")).json()[0]
+    result = c.post(f"/api/v1/approvals/{approval['id']}/decision", json=dict(decision="approve"), headers=H("approver")).json()
+    assert c.post(f"/api/v1/incidents/{first['id']}/verify", headers=H("operator")).json()["result"] == "resolved"
+    second = mk(c, service=first["service"])
+    rca = c.post(f"/api/v1/incidents/{second['id']}/root-cause", headers=H("operator")).json()
+    assert rca["verified_cases"][0]["incident_id"] == first["id"]
+    plan = c.post(f"/api/v1/incidents/{second['id']}/remediation-plan", headers=H("operator")).json()
+    assert plan[0]["plan"]["verified_cases"][0]["incident_id"] == first["id"]
+    assert c.post(f"/api/v1/remediation/{result['remediation']['id']}/rollback", headers=H("approver")).status_code == 200
+    assert c.get(f"/api/v1/incidents/{first['id']}", headers=H("viewer")).json()["status"] == "investigating"
+    assert c.post(f"/api/v1/incidents/{second['id']}/root-cause", headers=H("operator")).json()["verified_cases"] == []
+
+def test_failed_execution_is_escalated_even_without_executed_action(c):
+    i = c.post("/api/v1/simulator/drill", json=dict(pattern="api_timeout"), headers=H("operator")).json()
+    c.post("/api/v1/simulator/transient/5", headers=H("admin"))
+    result = c.post(f"/api/v1/incidents/{i['id']}/auto-respond", headers=H("operator")).json()
+    assert result["verification"] == "verification_failed"
+    assert c.get(f"/api/v1/incidents/{i['id']}", headers=H("viewer")).json()["status"] == "escalated"
+    assert any(e["event"] == "Incident escalated" for e in c.get(f"/api/v1/incidents/{i['id']}/audit", headers=H("viewer")).json())
+
 def test_reports(c):
     i = mk(c); assert c.get(f"/api/v1/incidents/{i['id']}/report", headers=H("viewer")).json()["incident"]["id"] == i["id"]
     assert c.get(f"/api/v1/incidents/{i['id']}/report?format=csv", headers=H("viewer")).text.startswith("time,actor")

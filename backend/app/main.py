@@ -111,6 +111,24 @@ def kb_docs(db, u=None):
     rows = db.scalars(select(Runbook).where(Runbook.owner.in_(["*", o]))).all()
     for r in sorted(rows, key=lambda r: (r.slug, r.owner != "*", r.version)): cur[r.slug] = r      # a user's own version overrides the shared one
     return [dict(row(r)) for r in cur.values()]
+def verified_cases(db, inc, patterns):
+    if not patterns: return []
+    q = select(Incident).where(Incident.id != inc.id, Incident.owner == inc.owner,
+                               Incident.service == inc.service, Incident.status == "resolved").order_by(desc(Incident.resolved_at)).limit(200)
+    cases = []
+    for previous in db.scalars(q):
+        verification = db.scalar(select(Verification).where(Verification.incident_id == previous.id).order_by(desc(Verification.id)))
+        if not verification or verification.result != "resolved" or not verification.remediation_id: continue
+        rem = db.get(Remediation, verification.remediation_id)
+        if not rem or rem.status != "executed" or not rem.before or not verification.after: continue
+        if rem.before.get("healthy") or rem.before.get("error_rate", 0) < 0.02: continue
+        matching = {l["pattern"] for l in logs_of(db, previous.id)} & patterns & set(core.ACTIONS.get(rem.action, {}).get("fixes", []))
+        if not matching: continue
+        cases.append(dict(incident_id=previous.id, patterns=sorted(matching), action=rem.action,
+                          verification_id=verification.id, summary=verification.summary))
+        if len(cases) == 5: break
+    return cases
+
 def get_cfg(db, owner="*"):
     c = db.scalar(select(ProviderConfig).where(ProviderConfig.owner == owner))
     if not c: c = ProviderConfig(owner=owner, primary="none" if prov.hosted() else "ollama"); db.add(c); db.commit()
@@ -238,6 +256,7 @@ def root_cause(id: str, db: Session = Depends(get_db), u=Depends(auth("operator"
         if res["text"] and grounded(res["text"], [l["id"] for l in logs]): out["narrative"] = res["text"]; provider = res["provider"]
         elif res["text"]: failures.append(dict(provider=res["provider"], error="Discarded: output was not grounded in stored evidence"))
     out.setdefault("narrative", out["summary"]); out["provider"] = provider; out["provider_failures"] = failures
+    out["verified_cases"] = verified_cases(db, inc, {c.pattern for c in r.causes})
     db.add(Analysis(incident_id=id, kind="rca", data=out, provider=provider))
     audit(db, id, u["name"], "Root cause analysis completed", dict(provider=provider, insufficient=r.insufficient_evidence, top=(r.causes[0].cause if r.causes else None), provider_failures=failures))
     db.commit(); return out
@@ -268,6 +287,10 @@ def remediation_plan(id: str, db: Session = Depends(get_db), u=Depends(auth("ope
     if not a: raise HTTPException(409, "Run root-cause analysis before planning remediation")
     recs = core.plan(core.RCAResult(**{k: a.data[k] for k in ("causes", "insufficient_evidence", "methodology", "investigation_steps")}), inc.service, id)
     for r in recs:
+        supporting = [c for c in a.data.get("verified_cases", []) if c["action"] == r["action"]]
+        if supporting:
+            r["reason"] += f"; {len(supporting)} similar simulator resolution(s) verified previously"
+            r["verified_cases"] = supporting
         if core.classify_action(r["action"]) == "prohibited": continue
         if not db.scalar(select(Remediation).where(Remediation.idempotency_key == r["idempotency_key"])):
             db.add(Remediation(incident_id=id, action=r["action"], service=inc.service, risk_class=r["risk_class"], risk=r["risk"], plan=r, idempotency_key=r["idempotency_key"]))
@@ -290,7 +313,9 @@ def run_rem(db, rem, actor):
             last = str(e); audit(db, rem.incident_id, "executor", "Remediation retry", dict(action=rem.action, attempt=attempt, error=last))
     else:
         rem.status, rem.result = "failed", dict(error=last, attempts=MAX_ATTEMPTS); save_sim(db, owner, sim)
-        audit(db, rem.incident_id, "executor", "Remediation failed", dict(action=rem.action, error=last)); return
+        inc = get_inc(db, rem.incident_id); inc.status, inc.resolved_at = "escalated", None
+        audit(db, rem.incident_id, "executor", "Remediation failed", dict(action=rem.action, error=last))
+        audit(db, rem.incident_id, "system", "Incident escalated", dict(reason="Simulator execution failed after retries; human investigation required")); return
     save_sim(db, owner, sim)
     rem.before, rem.after, rem.status, rem.executed_at, rem.result = before, after, "executed", now(), dict(attempts=attempt, executed_by=actor)
     if rem.action == "escalate": get_inc(db, rem.incident_id).status = "escalated"
@@ -321,6 +346,7 @@ def rollback(id: int, db: Session = Depends(get_db), u=Depends(auth("approver"))
     inc_ = get_inc(db, rem.incident_id, u)
     if rem.status != "executed" or not core.ACTIONS[rem.action]["rollback"]: raise HTTPException(409, "Only executed actions with rollback support can be rolled back")
     sim = load_sim(db, inc_.owner); sim.restore(rem.service, rem.before); save_sim(db, inc_.owner, sim); rem.status = "rolled_back"
+    inc_.status, inc_.resolved_at = "investigating", None
     audit(db, rem.incident_id, u["name"], "Remediation rolled back", dict(action=rem.action, restored=rem.before)); db.commit(); return _rem_out(db, rem)
 
 # ---------- approvals ----------
@@ -350,8 +376,11 @@ def decide(id: int, b: DecisionIn, db: Session = Depends(get_db), u=Depends(auth
 @app.post("/api/v1/incidents/{id}/verify")
 def verify(id: str, db: Session = Depends(get_db), u=Depends(auth("operator"))):
     inc = get_inc(db, id, u)
-    rem = db.scalar(select(Remediation).where(Remediation.incident_id == id, Remediation.status == "executed", Remediation.action != "request_diagnostics").order_by(desc(Remediation.id)))
-    if not rem:
+    rem = db.scalar(select(Remediation).where(Remediation.incident_id == id, Remediation.status.in_(["executed", "failed"]), Remediation.action != "request_diagnostics").order_by(desc(Remediation.id)))
+    if rem and rem.status == "failed":
+        inc.status, inc.resolved_at = "escalated", None
+        v = Verification(incident_id=id, remediation_id=rem.id, result="verification_failed", summary="Remediation failed before execution; escalated for human investigation.")
+    elif not rem:
         v = Verification(incident_id=id, result="awaiting_investigation", summary="No executed remediation to verify; further investigation is needed.")
     else:
         after = load_sim(db, inc.owner).health(inc.service); res = core.verify_result(rem.before, after)
