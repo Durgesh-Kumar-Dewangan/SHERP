@@ -115,7 +115,7 @@ const S={route:'overview',tok:sessionStorage.tok||'dev-operator',me:{role:'viewe
 const can=r=>RANK[S.me.role]>=RANK[r];
 const PL={db_pool:'Database pool exhausted',db_down:'Database unreachable',constraint:'Duplicate transaction',memory:'Memory / CPU exhaustion',config:'Invalid configuration',auth:'Authentication failure',payment:'Payment provider failure',erp_integ:'ERP sync failure',network:'Network failure (no auto-fix)',api_timeout:'API timeout'};
 const sbMode=()=>S.cfg&&S.cfg.auth_mode==='supabase',tok=()=>sbMode()?(S.sess&&S.sess.access_token)||'':S.tok;
-async function sbAuth(path,body){const r=await fetch(S.cfg.supabase_url.replace(/\/$/,'')+'/auth/v1/'+path,{method:'POST',headers:{apikey:S.cfg.supabase_anon_key,'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error_description||d.msg||d.message||'Sign-in failed');return d}
+async function sbAuth(path,body){const r=await fetch(S.cfg.supabase_url.replace(/\/$/,'')+'/auth/v1/'+path,{method:'POST',headers:{apikey:S.cfg.supabase_anon_key,'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json().catch(()=>({}));if(!r.ok){const code=d.error_code||d.code||'';if(r.status===429)throw new Error('Too many requests. Please try again later.');if(code==='email_not_confirmed')throw new Error('Please confirm your email before signing in.');if(code==='weak_password')throw new Error('Please choose a stronger password.');if(r.status>=500)throw new Error('The sign-in service is temporarily unavailable. Please try again.');throw new Error(path.startsWith('signup')?'Unable to create an account. Check your email and password and try again.':'Invalid email or password.')}return d}
 function setSess(d){S.sess={access_token:d.access_token,refresh_token:d.refresh_token};sessionStorage.sess=JSON.stringify(S.sess)}
 async function refresh(){try{if(!S.sess||!S.sess.refresh_token)return false;setSess(await sbAuth('token?grant_type=refresh_token',{refresh_token:S.sess.refresh_token}));return true}catch(e){return false}}
 function logout(msg){S.sess=null;sessionStorage.removeItem('sess');S.me={role:'viewer',name:'?'};showLogin(msg)}
@@ -278,7 +278,7 @@ document.addEventListener('click',e=>{const t=e.target.closest('[data-r],[data-o
  if(k==='ptest')run(async()=>{const r=await ep('/ai/providers/test','POST',{provider:a});toast(r.ok?r.detail:r.detail,!r.ok)});
  if(k==='pdel')run(async()=>{await call('/ai/credentials/'+S.set.credentials.find(x=>x.provider===S.set.fallback).id,{m:'DELETE'});toast('Key removed')})});
 async function download(f){try{const r=await fetch(`/api/v1/incidents/${S.sel}/report?format=${f}`,{headers:{Authorization:'Bearer '+tok()}});if(!r.ok)throw new Error('Report failed');const u=URL.createObjectURL(await r.blob()),a=document.createElement('a');a.href=u;a.download=`${S.sel}.${f}`;a.click();URL.revokeObjectURL(u)}catch(e){toast(e.message,1)}}
-document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.closest('#login'))doAuth('signin')});
+document.addEventListener('keydown',e=>{if(e.isComposing||e.keyCode===229)return;if(e.key==='Enter'&&e.target.closest('#login')&&e.target.tagName==='INPUT')doAuth('signin')});
 document.addEventListener('input',e=>{const i=e.target.id;if(i==='q'||i==='kq'){S[i]=e.target.value;const p=e.target.selectionStart;if(i==='kq')return clearTimeout(S.kt),S.kt=setTimeout(async()=>{S.kb=S.kq?await call('/knowledge/search?q='+encodeURIComponent(S.kq)):await call('/runbooks');render();const f=$('#kq');f.focus();f.setSelectionRange(p,p)},250);render();const f=$('#q');f.focus();f.setSelectionRange(p,p)}});
 document.addEventListener('change',e=>{const i=e.target.id,v=e.target.value;if(i==='fs'){S.sev=v;render()}if(i==='so'){S.sort=v;render()}if(i==='drill')S.drill=v;if(i==='ssel'){S.sel=v;S.d=null;load()}
  if(i==='pp')$('#ob').style.display=v==='ollama'?'block':'none';
@@ -301,11 +301,13 @@ function showLogin(msg){let l=$('#login');if(!l){l=document.createElement('div')
  l.querySelectorAll('[data-i]').forEach(e=>e.outerHTML=ic(e.dataset.i))}
 const lgMsg=m=>{const e=$('#lgm');if(e){e.textContent=m;e.style.display='block'}};
 async function doAuth(kind){try{const email=$('#em').value.trim(),password=$('#pw').value;if(!email||!password)return lgMsg('Enter your email and password.');
- const d=await sbAuth(kind==='signup'?'signup':'token?grant_type=password',{email,password});
- if(!d.access_token)return lgMsg('Account created. Check your email to confirm it, then sign in.');
+ const callback=S.cfg.auth_redirect_url||new URL('/auth/callback',location.origin).href;
+ const d=await sbAuth(kind==='signup'?'signup?redirect_to='+encodeURIComponent(callback):'token?grant_type=password',{email,password});
+ if(!d.access_token)return lgMsg('If this address can be registered, check your email to confirm your account, then sign in.');
  setSess(d);$('#login')?.remove();S.route='overview';load()}catch(e){lgMsg(e.message)}}
-async function boot(){try{S.cfg=await (await fetch('/api/v1/config')).json()}catch(e){S.cfg={auth_mode:'tokens'}}
+async function boot(){try{const r=await fetch('/api/v1/config');if(!r.ok)throw new Error('Configuration unavailable');S.cfg=await r.json()}catch(e){return showLogin('The server is unavailable. Please try again later.')}
  if(sbMode()){$('#role').style.display=$('#rolelbl').style.display='none';$('#signout').style.display='';try{S.sess=JSON.parse(sessionStorage.sess||'null')}catch(e){}
+  const fragment=new URLSearchParams(location.hash.slice(1));if(fragment.has('access_token')&&fragment.has('refresh_token')){setSess({access_token:fragment.get('access_token'),refresh_token:fragment.get('refresh_token')});history.replaceState(null,'','/')}else if(fragment.has('error')){history.replaceState(null,'','/');return showLogin('The confirmation link is invalid or expired. Please try again.')}
   if(!S.sess)return showLogin()}
  else $('#role').value=S.tok.startsWith('dev-')?S.tok:'custom';
  load()}

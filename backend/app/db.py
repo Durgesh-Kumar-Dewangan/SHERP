@@ -6,12 +6,18 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 from sqlalchemy.dialects.postgresql import JSONB
 
 from sqlalchemy.pool import NullPool
-DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./selfheal.db")
+from sqlalchemy.engine import make_url
+DATABASE_URL = os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL")
+if not DATABASE_URL:
+    if os.getenv("VERCEL") or os.getenv("APP_ENV") == "production":
+        raise RuntimeError("DATABASE_URL or POSTGRES_URL must be configured in production")
+    DATABASE_URL = "sqlite:///./selfheal.db"
 if DATABASE_URL.startswith("postgres://"): DATABASE_URL = "postgresql+psycopg2://" + DATABASE_URL[len("postgres://"):]
 elif DATABASE_URL.startswith("postgresql://"): DATABASE_URL = "postgresql+psycopg2://" + DATABASE_URL[len("postgresql://"):]
 if DATABASE_URL.startswith("sqlite"): engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
 else:   # serverless: no connection reuse across invocations (Supabase pooler handles pooling); pre-ping elsewhere
-    engine = create_engine(DATABASE_URL, poolclass=NullPool) if os.getenv("VERCEL") else create_engine(DATABASE_URL, pool_pre_ping=True, pool_size=5)
+    database_url = make_url(DATABASE_URL).difference_update_query(["supa", "pgbouncer"])
+    engine = create_engine(database_url, poolclass=NullPool) if os.getenv("VERCEL") else create_engine(database_url, pool_pre_ping=True, pool_size=5)
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 J = JSON().with_variant(JSONB(), "postgresql")
 now = lambda: dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)

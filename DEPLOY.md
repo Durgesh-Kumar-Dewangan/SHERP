@@ -11,8 +11,9 @@ Nothing here needs a paid AI key. Users bring their own (BYOK), or use the built
 4. **Project Settings > API**: copy the Project URL and the `anon public` key. Never use the `service_role` key anywhere in this project.
 
 ## 2. Encryption key
-`python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`
-Keep it. If you lose or change it, saved user API keys can no longer be decrypted (users just re-enter them).
+`SECRET_KEY` and `ADMIN_PASSWORD` are not used by this application. Supabase handles account passwords; never put an account password in an environment variable.
+
+The optional `ENCRYPTION_KEY` is a Fernet key used to encrypt user-supplied AI provider keys. Generate a unique key using `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` and add it in the project's Vercel environment variables. Do not share or commit it. Without it, the built-in analysis still works, but storing provider keys is disabled. If you lose or change it, users must re-enter saved keys.
 
 ## 3. Vercel
 Push this repo to GitHub, then Vercel > Add New > Project > import it. Framework preset **Other**, root directory = repo root. Add these environment variables:
