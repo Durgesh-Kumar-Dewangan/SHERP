@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from sqlalchemy import select, func, desc, text
+from sqlalchemy import select, func, desc, text, update
 from sqlalchemy.exc import IntegrityError
 import httpx
 from sqlalchemy.orm import Session
@@ -327,16 +327,18 @@ def execute(id: int, response: Response, db: Session = Depends(get_db), u=Depend
     if not rem: raise HTTPException(404, "Remediation not found")
     get_inc(db, rem.incident_id, u); cls = core.classify_action(rem.action)
     if cls == "prohibited": raise HTTPException(403, "Prohibited or unsupported action")
-    if rem.status == "executed": return dict(_rem_out(db, rem), idempotent=True)   # no duplicate execution
+    if rem.status == "executed": return dict(_rem_out(db, rem), idempotent=True)
+    if cls == "sensitive" and rem.status == "awaiting_approval":
+        response.status_code = 202; return dict(_rem_out(db, rem), message="Waiting for human approval")
+    if rem.status != "proposed": raise HTTPException(409, f"Cannot execute remediation in {rem.status} state")
+    next_status = "awaiting_approval" if cls == "sensitive" else "executing"
+    claimed = db.execute(update(Remediation).where(Remediation.id == id, Remediation.status == "proposed").values(status=next_status))
+    if claimed.rowcount != 1: raise HTTPException(409, "Remediation state changed; refresh and try again")
     if cls == "sensitive":
-        ap = db.scalar(select(Approval).where(Approval.remediation_id == id).order_by(desc(Approval.id)))
-        if ap is None or ap.status == "rejected" and rem.status != "rejected":
-            ap = Approval(remediation_id=id, incident_id=rem.incident_id, requested_by=u["name"]); db.add(ap)
-            rem.status = "awaiting_approval"; get_inc(db, rem.incident_id).status = "awaiting_approval"
-            audit(db, rem.incident_id, u["name"], "Approval requested", dict(action=rem.action, risk=rem.risk)); db.commit(); response.status_code = 202
-            return dict(_rem_out(db, rem), message="Waiting for human approval")
-        if ap.status == "pending": response.status_code = 202; return dict(_rem_out(db, rem), message="Waiting for human approval")
-        if ap.status == "rejected": raise HTTPException(409, "Approval was rejected")
+        ap = Approval(remediation_id=id, incident_id=rem.incident_id, requested_by=u["name"]); db.add(ap)
+        get_inc(db, rem.incident_id).status = "awaiting_approval"
+        audit(db, rem.incident_id, u["name"], "Approval requested", dict(action=rem.action, risk=rem.risk)); db.commit(); response.status_code = 202
+        return dict(_rem_out(db, rem), message="Waiting for human approval")
     run_rem(db, rem, u["name"]); db.commit(); return _rem_out(db, rem)
 
 @app.post("/api/v1/remediation/{id}/rollback")
@@ -366,10 +368,17 @@ def decide(id: int, b: DecisionIn, db: Session = Depends(get_db), u=Depends(auth
     if ap.status != "pending": raise HTTPException(409, f"Already {ap.status}")
     if ap.requested_by == u["name"] and not self_approval(): raise HTTPException(403, "Separation of duties: you cannot decide your own request")
     rem = db.get(Remediation, ap.remediation_id)
-    ap.status = "approved" if b.decision == "approve" else "rejected"; ap.decided_by, ap.decided_at, ap.note = u["name"], now(), b.note
-    audit(db, ap.incident_id, u["name"], f"Approval {ap.status}", dict(action=rem.action, note=b.note))
-    if b.decision == "approve": run_rem(db, rem, u["name"])      # resume the paused workflow
-    else: rem.status = "rejected"
+    if not rem or rem.incident_id != ap.incident_id or core.classify_action(rem.action) != "sensitive":
+        raise HTTPException(409, "Approval does not match a sensitive remediation")
+    status = "approved" if b.decision == "approve" else "rejected"
+    claimed = db.execute(update(Approval).where(Approval.id == id, Approval.status == "pending").values(
+        status=status, decided_by=u["name"], decided_at=now(), note=b.note))
+    if claimed.rowcount != 1: raise HTTPException(409, "Approval has already been decided")
+    next_status = "executing" if b.decision == "approve" else "rejected"
+    claimed = db.execute(update(Remediation).where(Remediation.id == rem.id, Remediation.status == "awaiting_approval").values(status=next_status))
+    if claimed.rowcount != 1: raise HTTPException(409, "Remediation is no longer awaiting approval")
+    audit(db, ap.incident_id, u["name"], f"Approval {status}", dict(action=rem.action, note=b.note))
+    if b.decision == "approve": run_rem(db, rem, u["name"])
     db.commit(); return dict(approval=row(ap), remediation=row(rem))
 
 # ---------- verification ----------

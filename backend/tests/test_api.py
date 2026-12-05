@@ -102,6 +102,32 @@ def test_rollback_restores_state(c):
     assert c.post(f"/api/v1/remediation/{rid}/rollback", headers=H("operator")).status_code == 403
     assert c.post(f"/api/v1/remediation/{rid}/rollback", headers=H("approver")).json()["status"] == "rolled_back"
     assert c.get("/api/v1/simulator/state", headers=H("viewer")).json()["purchase-order"]["fault"] == "db_pool"
+    assert c.post(f"/api/v1/remediation/{rid}/execute", headers=H("operator")).status_code == 409
+    assert c.get("/api/v1/simulator/state", headers=H("viewer")).json()["purchase-order"]["fault"] == "db_pool"
+
+def test_concurrent_approval_only_executes_once(c):
+    from concurrent.futures import ThreadPoolExecutor
+    i = c.post("/api/v1/simulator/drill", json=dict(pattern="db_pool"), headers=H("operator")).json()
+    c.post(f"/api/v1/incidents/{i['id']}/auto-respond", headers=H("operator"))
+    approval = c.get("/api/v1/approvals/pending", headers=H("viewer")).json()[0]
+    def decide():
+        return c.post(f"/api/v1/approvals/{approval['id']}/decision", json=dict(decision="approve"), headers=H("approver"))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(lambda _: decide(), range(2)))
+    assert sorted(r.status_code for r in responses) == [200, 409]
+    action = next(r.json()["remediation"]["action"] for r in responses if r.status_code == 200)
+    events = c.get(f"/api/v1/incidents/{i['id']}/audit", headers=H("viewer")).json()
+    assert sum(event["event"] == "Remediation executed" and event["detail"]["action"] == action for event in events) == 1
+
+def test_failed_approved_action_cannot_reuse_approval(c):
+    i = c.post("/api/v1/simulator/drill", json=dict(pattern="db_pool"), headers=H("operator")).json()
+    c.post(f"/api/v1/incidents/{i['id']}/auto-respond", headers=H("operator"))
+    approval = c.get("/api/v1/approvals/pending", headers=H("viewer")).json()[0]
+    c.post("/api/v1/simulator/transient/5", headers=H("admin"))
+    result = c.post(f"/api/v1/approvals/{approval['id']}/decision", json=dict(decision="approve"), headers=H("approver")).json()
+    assert result["remediation"]["status"] == "failed"
+    assert c.post(f"/api/v1/remediation/{result['remediation']['id']}/execute", headers=H("operator")).status_code == 409
+    assert c.get(f"/api/v1/incidents/{i['id']}", headers=H("viewer")).json()["status"] == "escalated"
 
 def test_verification_never_claims_success_without_execution(c):
     i = mk(c); assert c.post(f"/api/v1/incidents/{i['id']}/verify", headers=H("operator")).json()["result"] == "awaiting_investigation"
