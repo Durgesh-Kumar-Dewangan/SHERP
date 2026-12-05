@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>SHERP · Self-Healing ERP Incident Response</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f4f5f2;--sf:#fff;--ink:#16181d;--mu:#6b7078;--bd:#e3e5e0;--side:#101114;--ac:#2f6f5e;--acs:#e3f0ea;--ok:#1f9d55;--warn:#d98a1c;--bad:#d64545;--info:#3b7bd9;--dot:#cfd2cb;
+--n1:#fbe4e8;--n2:#dfecf8;--n3:#ececea;--n4:#e8e4f8;--n5:#e0f1e4;--n6:#fdeed4;color-scheme:light}
+:root[data-theme=dark]{--bg:#14161a;--sf:#1c1f25;--ink:#eceee9;--mu:#9a9fa8;--bd:#2c3038;--ac:#6fc2a8;--acs:#1f3a32;--dot:#33373f;--n1:#4a2c33;--n2:#27384a;--n3:#2f3136;--n4:#35305a;--n5:#264030;--n6:#4a3a1f;color-scheme:dark}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{font:14px/1.45 'Instrument Sans',system-ui,sans-serif;background:var(--bg);color:var(--ink);display:flex;overflow:hidden;padding-top:env(safe-area-inset-top,0)}
+button,input,select,textarea{font:inherit;color:inherit}button{cursor:pointer}:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+aside{width:224px;background:var(--side);color:#c9ccd2;display:flex;flex-direction:column;padding:14px 10px;transition:width .2s;flex:none}
+aside.c{width:60px}aside.c .lb{display:none}
+.brand{display:flex;align-items:center;gap:10px;color:#fff;font-weight:700;padding:4px 8px 16px}.logo{width:28px;height:28px;border-radius:8px;background:var(--ac);display:grid;place-items:center;flex:none;color:#fff}
+nav{flex:1;overflow:auto}nav button,.sb{display:flex;align-items:center;gap:10px;width:100%;background:none;border:0;color:inherit;padding:8px;border-radius:8px;text-align:left}
+nav button:hover{background:#1c1e23}nav button.on{background:#fff;color:#111}.badge{margin-left:auto;background:var(--bad);color:#fff;border-radius:99px;font-size:11px;padding:0 6px}
+main{flex:1;display:flex;flex-direction:column;min-width:0}
+header{display:flex;align-items:center;gap:10px;padding:10px 20px;border-bottom:1px solid var(--bd);background:var(--sf);flex-wrap:wrap}header h1{font-size:17px;margin:0;font-weight:600}.sp{flex:1}
+.btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--bd);background:var(--sf);border-radius:9px;padding:6px 12px}
+.btn.p{background:var(--ink);color:var(--bg);border-color:var(--ink)}.btn.g{background:var(--ok);border-color:var(--ok);color:#fff}.btn.d{color:var(--bad)}.btn.a{background:var(--ac);border-color:var(--ac);color:#fff}.btn:disabled{opacity:.45;cursor:not-allowed}.btn.sm{padding:3px 9px;font-size:13px}
+#view{flex:1;overflow:auto;padding:20px}
+.grid{display:grid;gap:14px}.g4{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}.g2{grid-template-columns:repeat(auto-fit,minmax(310px,1fr))}
+.card{background:var(--sf);border:1px solid var(--bd);border-radius:12px;padding:16px}.card h3{margin:0 0 10px;font-size:14px;font-weight:600}
+.stat b{font-size:26px;display:block;font-weight:600}.stat span{color:var(--mu);font-size:12.5px}
+.pill{display:inline-block;border-radius:99px;padding:1px 9px;font-size:12px;font-weight:500;border:1px solid var(--bd)}
+.s1{background:#fde3e3;color:#a02929}.s2{background:#fdeed4;color:#8a5a0c}.s3{background:#e3edfb;color:#2a5aa8}.s4{background:#ececea;color:#555}
+.good{background:#dff3e6;color:#17703d}.bad{background:#fde3e3;color:#a02929}.warn{background:#fdeed4;color:#8a5a0c}.neu{background:var(--bg);color:var(--mu)}
+input[type=text],input[type=password],select,textarea{border:1px solid var(--bd);background:var(--sf);border-radius:9px;padding:7px 10px;width:100%}
+.tb{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;align-items:center}.tb input,.tb select{width:auto;min-width:150px}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--bd)}th{color:var(--mu);font-weight:500;font-size:12.5px}tbody tr{cursor:pointer}tbody tr:hover{background:var(--bg)}.scroll{overflow-x:auto}
+.mono{font-family:'JetBrains Mono',monospace;font-size:12px}.log{background:var(--bg);border-radius:8px;padding:10px;white-space:pre-wrap;overflow:auto;max-height:260px}
+.tag{font-size:11.5px;border-radius:6px;padding:1px 7px;margin-right:6px}.fact{background:#e3edfb;color:#2a5aa8}.hyp{background:#e8e4f8;color:#5a3fb0}
+.bar{height:6px;border-radius:9px;background:var(--bd);overflow:hidden}.bar i{display:block;height:100%;background:var(--ac)}
+.tl{list-style:none;padding:0;margin:0;border-left:2px solid var(--bd);margin-left:6px}.tl li{padding:0 0 10px 16px;position:relative}.tl li:before{content:"";position:absolute;left:-6px;top:5px;width:10px;height:10px;border-radius:50%;background:var(--ac);border:2px solid var(--sf)}.tl .t{color:var(--mu);font-size:12px}
+.chips{display:flex;gap:6px;flex-wrap:wrap}.chip{border:1px solid var(--bd);border-radius:9px;padding:3px 9px;font-size:12.5px;background:var(--sf)}
+.chip.completed{border-color:var(--ok);background:#dff3e6;color:#17703d}.chip.failed{border-color:var(--bad);background:#fde3e3;color:#a02929}.chip.waiting{border-color:var(--warn);background:#fdeed4;color:#8a5a0c}.chip.running{border-color:var(--info)}.chip.skipped{opacity:.55}
+.studio{display:grid;grid-template-columns:1fr 350px;gap:14px;height:calc(100% - 46px);min-height:500px}
+.canvas{position:relative;overflow:hidden;border:1px solid var(--bd);border-radius:12px;background:var(--sf);background-image:radial-gradient(var(--dot) 1px,transparent 1px);background-size:20px 20px;touch-action:none;cursor:grab}
+#world{position:absolute;left:0;top:0;transform-origin:0 0;width:1000px;height:520px}#edges{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}.node svg{display:block;margin-bottom:4px}
+.node{position:absolute;width:176px;border-radius:14px;padding:10px 12px;border:2px solid transparent;cursor:grab;user-select:none;box-shadow:0 1px 2px rgba(0,0,0,.06);color:#16181d}
+.node b{display:block;font-weight:600}.node small{color:#555}.node.sel{border-color:var(--ink)}.node.dark{background:#16181d!important;color:#fff}.node.dark small{color:#aaa}
+.node.running{border-color:var(--info);animation:pulse 1.2s infinite}.node.completed{border-color:var(--ok)}.node.failed{border-color:var(--bad)}.node.waiting{border-color:var(--warn)}.node.skipped{opacity:.55}
+@keyframes pulse{50%{box-shadow:0 0 0 6px rgba(59,123,217,.2)}}@media(prefers-reduced-motion:reduce){.node.running{animation:none}}
+.dot{position:absolute;top:-6px;right:-6px;width:14px;height:14px;border-radius:50%;background:#aaa;border:2px solid var(--sf)}.completed .dot{background:var(--ok)}.running .dot{background:var(--info)}.failed .dot{background:var(--bad)}.waiting .dot{background:var(--warn)}
+.ctl{position:absolute;left:12px;bottom:12px;display:flex;gap:6px;flex-wrap:wrap}.insp{overflow:auto}
+.tabs{display:flex;gap:2px;margin-bottom:10px;border-bottom:1px solid var(--bd);overflow:auto}.tabs button{background:none;border:0;padding:6px 9px;color:var(--mu);border-bottom:2px solid transparent}.tabs button.on{color:var(--ink);border-color:var(--ink)}
+label{display:block;font-size:12.5px;color:var(--mu);margin:10px 0 4px}.note{background:var(--n6);color:#6e4708;border-radius:9px;padding:9px 11px;font-size:13px}
+.toast{position:fixed;bottom:16px;right:16px;background:var(--ink);color:var(--bg);padding:10px 14px;border-radius:10px;z-index:9;max-width:360px}.toast.e{background:var(--bad);color:#fff}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.empty{color:var(--mu);text-align:center;padding:26px}.hero{background:var(--acs);border-color:transparent}
+@media(max-width:820px){aside{width:60px}aside .lb{display:none}.studio{grid-template-columns:1fr;grid-template-rows:420px auto;height:auto}#view{padding:12px}}
+
+body{letter-spacing:-.005em}.card{box-shadow:0 1px 2px rgba(16,17,20,.05),0 4px 14px rgba(16,17,20,.03);transition:box-shadow .2s}
+.btn{transition:background .15s,border-color .15s,transform .05s}.btn:hover:not(:disabled){border-color:var(--ink)}.btn:active:not(:disabled){transform:translateY(1px)}
+.logo{background:linear-gradient(135deg,#2f6f5e,#3f9a82);box-shadow:0 2px 8px rgba(47,111,94,.45)}
+header{box-shadow:0 1px 0 var(--bd)}header h1{letter-spacing:-.02em}
+.stat{position:relative;overflow:hidden;padding-left:19px}.stat:before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--c,var(--ac))}.stat b{letter-spacing:-.02em}
+.hero{border:1px solid transparent;border-left:4px solid var(--ac)}
+tr.r1 td:first-child{box-shadow:inset 3px 0 0 var(--bad)}tr.r2 td:first-child{box-shadow:inset 3px 0 0 var(--warn)}tr.r3 td:first-child{box-shadow:inset 3px 0 0 var(--info)}tr.r4 td:first-child{box-shadow:inset 3px 0 0 var(--dot)}
+.pill{letter-spacing:.01em}th{text-transform:uppercase;font-size:11px;letter-spacing:.06em}
+.rolechip{margin:8px 4px;padding:10px 12px;border-radius:10px;background:#1a1c21;color:#e4e6ea;font-size:13px;border:1px solid #26292f}.rolechip small{color:#8b909a}
+aside.c .rolechip{display:none}.qa{border:1px solid var(--bd);border-radius:10px;padding:10px 12px;background:var(--sf)}
+.node{box-shadow:0 2px 6px rgba(16,17,20,.08)}.canvas{box-shadow:inset 0 0 0 1px var(--bd)}
+.stats{grid-template-columns:repeat(7,1fr)}@media(max-width:1250px){.stats{grid-template-columns:repeat(4,1fr)}}@media(max-width:620px){.stats{grid-template-columns:repeat(2,1fr)}}
+:root[data-theme=dark] .note{color:#f3dcae;background:#3d3018}:root[data-theme=dark] .node{color:#eceee9}:root[data-theme=dark] .node small{color:#b9bec6}:root[data-theme=dark] .pill.neu,:root[data-theme=dark] .rolechip{color:#c9ccd2}:root[data-theme=dark] .log{background:#14161a}
+
+/* ===== SHERP visual system v2: monochrome + lime, halftone texture, pill controls ===== */
+:root{--bg:#fff;--sf:#f3f3f3;--ink:#0b0b0b;--mu:#6a6a6a;--bd:#e4e4e4;--lime:#c8f43a;--ac:#0b0b0b;--acs:#f3f3f3;--done:#0b0b0b;--dot:#d6d6d6;--c2:#e6e6e6;--blue:#0a6cff;color-scheme:light}
+:root[data-theme=dark]{--bg:#000;--sf:#121212;--ink:#f5f5f5;--mu:#9b9b9b;--bd:#262626;--ac:#c8f43a;--acs:#121212;--done:#c8f43a;--dot:#2b2b2b;--c2:#242424;--blue:#4d9bff;color-scheme:dark}
+body{font-family:'Inter',system-ui,sans-serif;background:var(--bg);letter-spacing:-.011em}h1,h2,h3{letter-spacing:-.03em}
+aside{background:#000;border-right:1px solid #1c1c1c}.brand{font-weight:800;letter-spacing:-.03em}.logo{background:var(--lime);color:#0b0b0b;box-shadow:none}
+nav button{border-radius:999px}nav button.on{background:var(--lime);color:#0b0b0b;font-weight:600}.badge{background:var(--lime);color:#0b0b0b;font-weight:700}
+header{background:var(--bg);box-shadow:none;border-bottom:1px solid var(--bd)}header h1{font-size:19px;font-weight:700}
+.card{background:var(--sf);border:1px solid transparent;border-radius:22px;box-shadow:none;padding:20px}:root[data-theme=dark] .card{border-color:var(--bd)}
+.btn{background:var(--bg);border-radius:999px;padding:7px 16px;font-weight:500;border-color:var(--bd)}.btn:hover:not(:disabled){border-color:var(--ink)}
+.btn.p{background:var(--ink);color:var(--bg);border-color:var(--ink)}.btn.a{background:var(--lime);color:#0b0b0b;border-color:var(--lime);font-weight:600}.btn.g{background:#15803d;border-color:#15803d;color:#fff}:root[data-theme=dark] .btn.g{background:var(--lime);border-color:var(--lime);color:#0b0b0b}
+.btn.sm{padding:4px 12px}.btn.fw{background:#fff;color:#0b0b0b;border-color:#fff;font-weight:600}.btn.fw:hover{background:var(--lime);border-color:var(--lime)}
+input[type=text],input[type=password],select,textarea{background:var(--bg);border-radius:14px}.tb select,header select,.hero select{border-radius:999px}
+.stat b{font-size:38px;font-weight:700;letter-spacing:-.045em}.stat{padding-left:20px}.stat:before{display:none}.stat span:before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--c,var(--ac));margin-right:7px}
+.pill{background:var(--bg);color:var(--ink);border-color:var(--bd);font-weight:500}.pill.neu{color:var(--mu)}
+.good{background:#e9f8bd;color:#304a00;border-color:transparent}.bad{background:#fde2e2;color:#9d2020;border-color:transparent}.warn{background:#fdecc8;color:#7a4e00;border-color:transparent}
+.s1{background:#0b0b0b;color:#fff;border-color:transparent}.s2{background:#fdecc8;color:#7a4e00}.s3{background:#dbe9ff;color:#134a9e}.s4{background:var(--c2);color:var(--mu)}
+:root[data-theme=dark] .good{background:#222c08;color:var(--lime)}:root[data-theme=dark] .bad{background:#3a1616;color:#ff9a9a}:root[data-theme=dark] .warn{background:#33270c;color:#f3c66b}:root[data-theme=dark] .s1{background:#f5f5f5;color:#0b0b0b}:root[data-theme=dark] .s2{background:#33270c;color:#f3c66b}:root[data-theme=dark] .s3{background:#14284a;color:#9cc4ff}
+.tabs{display:inline-flex;border:1px solid var(--bd);border-radius:999px;padding:3px;gap:2px;background:var(--bg);margin-bottom:12px;max-width:100%}.tabs button{border:0;border-radius:999px;padding:5px 11px;font-size:11px;text-transform:uppercase;letter-spacing:.07em;font-weight:600}.tabs button.on{background:var(--c2);color:var(--ink)}
+.chip{border-radius:999px;background:var(--bg);border-color:var(--bd);padding:3px 11px}.chip.completed{background:var(--lime);color:#0b0b0b;border-color:var(--lime);font-weight:500}
+.chip.failed{background:#fde2e2;color:#9d2020;border-color:transparent}.chip.waiting{background:#fdecc8;color:#7a4e00;border-color:transparent}:root[data-theme=dark] .chip.failed{background:#3a1616;color:#ff9a9a}:root[data-theme=dark] .chip.waiting{background:#33270c;color:#f3c66b}
+.qa{background:var(--bg);border-color:transparent;border-radius:16px}.bar{background:var(--c2)}.bar i{background:var(--ac)}.tl li:before{background:var(--ac);border-color:var(--sf)}.tl{border-color:var(--c2)}
+.canvas{background-color:var(--bg);border:1px solid var(--bd);border-radius:22px;box-shadow:none}
+.node{background:var(--sf)!important;color:var(--ink);border:1.5px solid var(--bd);border-radius:18px;box-shadow:none}.node small{color:var(--mu)}.node.sel{border-color:var(--ink);box-shadow:0 0 0 3px var(--c2)}
+.node svg{width:30px;height:30px;padding:6px;border-radius:10px;background:var(--ink);color:var(--bg);margin-bottom:8px}.node.dark{background:#000!important;color:#fff;border-color:#2a2a2a}.node.dark small{color:#9b9b9b}.node.dark svg{background:var(--lime);color:#0b0b0b}
+.node.completed{border-color:var(--done)}.completed .dot{background:var(--lime);box-shadow:0 0 0 1px #0b0b0b}:root[data-theme=dark] .node{color:var(--ink)}:root[data-theme=dark] .node small{color:var(--mu)}:root[data-theme=dark] .node.dark{color:#fff}
+.note{background:#fff3cf;color:#5a4300;border-radius:14px}:root[data-theme=dark] .note{background:#2e2410;color:#f3dcae}
+.hero{position:relative;overflow:hidden;background:var(--sf);border:1px solid transparent}:root[data-theme=dark] .hero{border-color:var(--bd)}.hero>*{position:relative;z-index:1}.hero>.hb{position:absolute;z-index:0}
+.big{font-size:32px;line-height:1.05;margin:0 0 4px;font-weight:700;letter-spacing:-.04em}.hl{color:var(--blue)}
+.hb{width:var(--s);height:var(--s);border-radius:50%;background-image:radial-gradient(circle,var(--ink) 1px,transparent 1.6px);background-size:5px 5px;opacity:.5;-webkit-mask-image:radial-gradient(circle at 32% 30%,#000 15%,transparent 78%);mask-image:radial-gradient(circle at 32% 30%,#000 15%,transparent 78%)}
+.foot{margin-top:18px;background:#000;color:#fff;border-radius:26px;padding:24px 26px 0;overflow:hidden;border:1px solid #1c1c1c}.foot .btn{border-color:#fff}
+.wm{font-size:clamp(70px,15vw,190px);font-weight:800;letter-spacing:-.05em;line-height:.88;color:transparent;background-image:radial-gradient(circle,#8d8d8d 1px,transparent 1.6px);background-size:5px 5px;-webkit-background-clip:text;background-clip:text;margin:24px 0 -.14em;user-select:none}
+.toast{border-radius:14px}.rolechip{border-radius:16px}@media(max-width:700px){.hb{display:none}.big{font-size:26px}}
+.tabs{display:flex;flex-wrap:wrap;border-radius:22px}.tabs button{padding:5px 9px;letter-spacing:.05em}
+.chip.svc{display:inline-flex;align-items:center;gap:0}.chip.svc.completed{background:var(--bg);color:var(--ink);border-color:var(--bd);font-weight:500}.chip.svc:before{content:"";width:7px;height:7px;border-radius:50%;background:var(--lime);margin-right:7px;box-shadow:0 0 0 1px rgba(0,0,0,.25)}.chip.svc.failed:before{background:#e5484d;box-shadow:none}
+.wm{font-size:clamp(90px,21vw,300px)}
+#login{position:fixed;inset:0;z-index:20;background:var(--bg);display:grid;place-items:center;padding:20px;overflow:auto}.lg{width:100%;max-width:400px;background:var(--sf);border-radius:26px;padding:28px}:root[data-theme=dark] .lg{border:1px solid var(--bd)}
+</style></head><body>
+<aside id="side"><div class="brand"><div class="logo"><i data-i="refresh"></i></div><span class="lb">SHERP<small style="display:block;font-weight:400;color:#8b909a;font-size:11px;letter-spacing:.02em">Self-Healing ERP</small></span></div><nav id="nav"></nav>
+<div class="rolechip lb" id="chip"></div>
+<button class="sb" data-k="collapse"><i data-i="collapse"></i><span class="lb">Collapse</span></button></aside>
+<main><header><h1 id="title"></h1><span class="pill neu" id="hp">connecting…</span><span class="sp"></span>
+<label for="role" id="rolelbl" style="margin:0">Acting as</label><select id="role" style="width:auto"><option value="dev-viewer">Viewer</option><option value="dev-operator" selected>Operator</option><option value="dev-approver">Approver</option><option value="dev-admin">Admin</option><option value="custom">Custom token…</option></select><input type="password" id="ctok" placeholder="Bearer token" style="width:150px;display:none" aria-label="Custom token">
+<button class="btn" id="signout" data-k="signout" style="display:none">Sign out</button><button class="btn" data-k="theme"><i data-i="theme"></i> Theme</button></header><div id="view"></div></main>
+<script>
+const ICO={layout:'<rect x="3" y="3" width="7" height="9"/><rect x="14" y="3" width="7" height="5"/><rect x="14" y="12" width="7" height="9"/><rect x="3" y="16" width="7" height="5"/>',alert:'<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/>',flow:'<rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="15" width="6" height="6" rx="1"/><path d="M9 6h4a2 2 0 0 1 2 2v7"/>',shield:'<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>',book:'<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M20 17v4H6.5A2.5 2.5 0 0 1 4 18.5"/>',server:'<rect x="3" y="3" width="18" height="7" rx="1"/><rect x="3" y="14" width="18" height="7" rx="1"/><path d="M7 6.5h.01M7 17.5h.01"/>',list:'<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',key:'<circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.8-9.8M17 6l3 3"/>',cog:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/>',bolt:'<path d="M13 2 3 14h9l-1 8 10-12h-9z"/>',file:'<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h8"/>',inbox:'<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.7 4H7.3a2 2 0 0 0-1.8 1.1z"/>',tag:'<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L2 12V2h10l8.6 8.6a2 2 0 0 1 0 2.8z"/><path d="M7 7h.01"/>',search:'<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>',sparkle:'<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/>',scale:'<path d="M12 3v18M5 21h14M5 7h14"/><path d="m5 7-3 7a3 3 0 0 0 6 0zM19 7l-3 7a3 3 0 0 0 6 0z"/>',wrench:'<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/>',check:'<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',plus:'<path d="M12 5v14M5 12h14"/>',minus:'<path d="M5 12h14"/>',fit:'<path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/>',theme:'<circle cx="12" cy="12" r="9"/><path d="M12 3v18a9 9 0 0 0 0-18z" fill="currentColor"/>',refresh:'<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',collapse:'<path d="m11 17-5-5 5-5M18 17l-5-5 5-5"/>',down:'<path d="M12 3v12m0 0-4-4m4 4 4-4M4 21h16"/>',undo:'<path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-15-6.7L3 13"/>'};
+const ic=(n,z=18)=>`<svg width="${z}" height="${z}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICO[n]}</svg>`;
+const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const RANK={viewer:0,operator:1,approver:2,admin:3};
+const S={route:'overview',tok:sessionStorage.tok||'dev-operator',me:{role:'viewer',name:'?'},sel:null,d:null,inc:[],stats:null,appr:[],apprAll:[],svc:[],aud:[],kb:[],kq:'',set:null,q:'',sev:'all',sort:'new',node:'rca',tab:'Details',zoom:1,pan:[0,0],busy:false,online:null,drill:'db_pool',injSvc:'purchase-order',injPat:'db_pool'};
+const can=r=>RANK[S.me.role]>=RANK[r];
+const PL={db_pool:'Database pool exhausted',db_down:'Database unreachable',constraint:'Duplicate transaction',memory:'Memory / CPU exhaustion',config:'Invalid configuration',auth:'Authentication failure',payment:'Payment provider failure',erp_integ:'ERP sync failure',network:'Network failure (no auto-fix)',api_timeout:'API timeout'};
+const sbMode=()=>S.cfg&&S.cfg.auth_mode==='supabase',tok=()=>sbMode()?(S.sess&&S.sess.access_token)||'':S.tok;
+async function sbAuth(path,body){const r=await fetch(S.cfg.supabase_url.replace(/\/$/,'')+'/auth/v1/'+path,{method:'POST',headers:{apikey:S.cfg.supabase_anon_key,'Content-Type':'application/json'},body:JSON.stringify(body)});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error_description||d.msg||d.message||'Sign-in failed');return d}
+function setSess(d){S.sess={access_token:d.access_token,refresh_token:d.refresh_token};sessionStorage.sess=JSON.stringify(S.sess)}
+async function refresh(){try{if(!S.sess||!S.sess.refresh_token)return false;setSess(await sbAuth('token?grant_type=refresh_token',{refresh_token:S.sess.refresh_token}));return true}catch(e){return false}}
+function logout(msg){S.sess=null;sessionStorage.removeItem('sess');S.me={role:'viewer',name:'?'};showLogin(msg)}
+async function call(p,o={}){const r=await fetch('/api/v1'+p,{method:o.m||'GET',headers:{Authorization:'Bearer '+tok(),'Content-Type':'application/json'},body:o.b?JSON.stringify(o.b):undefined});
+ if(r.status===401&&sbMode()&&!o._r){if(await refresh())return call(p,{...o,_r:1});logout('Your session expired. Please sign in again.');throw new Error('Signed out')}
+ if(r.status===204)return null;const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(typeof d.detail==='string'?d.detail:'Request failed ('+r.status+')');return d}
+function toast(m,e){const t=document.createElement('div');t.className='toast'+(e?' e':'');t.setAttribute('role',e?'alert':'status');t.textContent=m;document.body.append(t);setTimeout(()=>t.remove(),3800)}
+const tm=ts=>ts?new Date(ts+(/Z|\+/.test(ts)?'':'Z')).toLocaleTimeString():'';const ago=ts=>{const m=Math.max(0,Math.round((Date.now()-new Date(ts+'Z'))/6e4));return m<60?m+'m ago':m<1440?Math.round(m/60)+'h ago':Math.round(m/1440)+'d ago'};
+const sevP=(s,r)=>`<span class="pill s${s}" title="${esc(r||'')}">SEV-${s}</span>`;
+const stC=s=>({resolved:'good',executed:'good',approved:'good',completed:'good',low:'good',readonly:'good',escalated:'bad',failed:'bad',rejected:'bad',high:'bad',prohibited:'bad',verification_failed:'bad',pending:'warn',awaiting_approval:'warn',investigating:'warn',medium:'warn',sensitive:'warn',partially_resolved:'warn'}[s]||'neu');
+const stP=s=>`<span class="pill ${stC(s)}">${esc(String(s).replace(/_/g,' '))}</span>`;
+const gate=(r,t)=>can(r)?'':`disabled title="Needs ${r} role"`;
+/* ---------- nodes ---------- */
+const NODES=[['intake','Incident Intake','Register & score','file',40,40,'n1'],['logs','Log Ingestion','Parse & group','inbox',260,40,'n2'],['cls','Classification','Category & services','tag',480,40,'n3'],['evi','Evidence Retrieval','Logs + runbooks','search',700,40,'n2'],['rca','Root Cause Analysis','Evidence-backed','sparkle',700,190,'n4'],['risk','Risk Assessment','Classify actions','scale',480,190,'n6'],['appr','Human Approval','Sensitive actions','shield',260,190,'dark'],['plan','Remediation Planner','Allowlisted actions','wrench',40,190,'n5'],['exec','Safe Executor','Simulated ERP only','cog',40,340,'n5'],['ver','Recovery Verification','Recheck health','check',260,340,'n1'],['rep','Audit & Reporting','JSON · CSV · PDF','file',480,340,'n3']].map(a=>({id:a[0],title:a[1],sub:a[2],ic:a[3],x:a[4],y:a[5],c:a[6]}));
+const EV={intake:'Incident received',logs:'Logs collected',cls:'Classification completed',evi:'Evidence retrieved',rca:'Root cause analysis completed',risk:'Remediation plan created',plan:'Remediation plan created',appr:'Approval requested',exec:'Remediation executed',ver:'Recovery verified'};
+function nstate(d,id){const has=n=>d.audit.some(a=>a.event===n),R=d.rems,A=R.map(r=>r.approval).filter(Boolean),V=d.rec[0];
+ const m={intake:()=>has(EV.intake),logs:()=>d.logs.length>0,cls:()=>has(EV.cls),evi:()=>has(EV.evi),rca:()=>has(EV.rca),risk:()=>has(EV.risk),plan:()=>has(EV.risk)};
+ if(id in m)return m[id]()?'completed':'idle';
+ if(id==='appr')return A.some(a=>a.status==='pending')?'waiting':A.some(a=>a.status==='rejected')?'failed':A.length?'completed':R.length&&!R.some(r=>r.risk_class==='sensitive')?'skipped':'idle';
+ if(id==='exec')return R.some(r=>r.status==='failed')?'failed':R.some(r=>['executed','rolled_back'].includes(r.status))?'completed':'idle';
+ if(id==='ver')return !V?'idle':V.result==='resolved'?'completed':V.result==='awaiting_investigation'?'waiting':'failed';
+ return V&&V.result==='resolved'?'completed':'idle'}
+function states(d){const o={};NODES.forEach(n=>o[n.id]=nstate(d,n.id));if(S.busy){const f=NODES.find(n=>o[n.id]==='idle');if(f)o[f.id]='running'}return o}
+/* ---------- data ---------- */
+async function loadDetail(){if(!S.sel){S.d=null;return}const i=S.sel,g=p=>call(`/incidents/${i}${p}`);
+ const [inc,audit,rems,an,rec,logs,evi]=await Promise.all([g(''),g('/audit'),g('/remediation'),g('/analysis'),g('/recovery'),g('/logs'),g('/evidence')]);S.d={inc,audit,rems,an,rec,logs,evi}}
+async function load(){try{const m=await call('/me');S.me=m;S.online=true;const r=S.route;
+ if(['overview','incidents'].includes(r)){[S.inc,S.stats]=await Promise.all([call('/incidents'),call('/stats')])}
+ if(r==='overview'){[S.aud,S.svc,S.appr]=await Promise.all([call('/audit?limit=8'),call('/services'),call('/approvals/pending')])}
+ if(r==='studio'||r==='incident'){if(!S.inc.length||r==='studio')S.inc=await call('/incidents');if(!S.sel&&S.inc.length)S.sel=S.inc[0].id;await loadDetail()}
+ if(r==='approvals'){[S.appr,S.apprAll]=await Promise.all([call('/approvals/pending'),call('/approvals')])}
+ if(r==='services')S.svc=await call('/services');
+ if(r==='audit')S.aud=await call('/audit?limit=100');
+ if(r==='kb')S.kb=S.kq?await call('/knowledge/search?q='+encodeURIComponent(S.kq)):await call('/runbooks');
+ if(r==='ai'){if(can('admin')){S.set=await call('/ai/settings')}else S.set=null}
+ S.pc=(await call('/approvals/pending')).length}catch(e){if(S.online===null||/fetch/i.test(e.message))S.online=false;toast(e.message,1)}render()}
+/* ---------- views ---------- */
+const NAV=[['overview','Overview','layout'],['incidents','Incident Management','alert'],['studio','Workflow Studio','flow'],['approvals','Approvals','shield'],['kb','Knowledge Base','book'],['services','Services & Simulator','server'],['audit','Audit Logs','list'],['ai','AI Provider Settings','key']];
+const tl=a=>a.length?`<ul class="tl">${a.map(e=>`<li><b>${esc(e.event)}</b> <small>${esc(e.actor)}</small>${e.detail&&e.detail.rule?`<br><small>${esc(e.detail.rule)}</small>`:''}<div class="t">${tm(e.ts)}${e.incident_id?' · '+esc(e.incident_id):''}</div></li>`).join('')}</ul>`:'<div class="empty">No events yet.</div>';
+function nextStep(d){const h=n=>d.audit.some(a=>a.event===n),R=d.rems;
+ if(d.inc.status==='resolved')return null;
+ if(!h(EV.evi))return['evidence','Collect evidence'];if(!h(EV.cls))return['classify','Classify'];if(!h(EV.rca))return['rca','Find root cause'];if(!h(EV.risk))return['plan','Plan remediation'];
+ if(R.some(r=>r.status==='proposed'))return['exec','Execute plan'];if(R.some(r=>r.status==='awaiting_approval'))return['wait','Awaiting approval'];
+ if(R.some(r=>r.status==='executed'))return['verify','Verify recovery'];return null}
+const ROLEINFO={viewer:['Monitor','Read-only view of incidents, services and the audit trail.'],operator:['Respond','Create and investigate incidents and run safe actions.'],approver:['Approve','Decide on sensitive actions and roll back changes.'],admin:['Administer','Everything above, plus the simulator and AI providers.']};
+function roleHero(){const r=S.me.role,info=ROLEINFO[r],open=S.inc.filter(i=>i.status!=='resolved');
+ const head=`<div class="row" style="margin-bottom:14px"><div><h2 class="big">Welcome, <span class="hl">${esc(S.me.name)}</span></h2><small style="color:var(--mu)">${info[1]}</small></div><span class="sp"></span><span class="pill ${r==='viewer'?'neu':'good'}">${info[0]} mode</span></div>`;
+ const drill=`<div class="row"><select id="drill" style="width:auto" aria-label="Failure type">${Object.entries(PL).map(([k,v])=>`<option value="${k}" ${S.drill===k?'selected':''}>${v}</option>`).join('')}</select><button class="btn a" data-k="drill">${ic('bolt')} Simulate incident</button><span class="pill neu">${S.pc||0} waiting for approval</span></div>`;
+ const queue=(open.length?open.slice(0,4).map(i=>`<div class="qa row" style="margin-top:8px">${sevP(i.severity,i.severity_reason)}<span>${esc(i.title)}</span><span class="sp"></span>${stP(i.status)}<button class="btn sm p" data-open="${i.id}">Open</button></div>`).join(''):'<div class="qa" style="margin-top:8px;color:var(--mu)">Nothing needs action. Simulate an incident to try the workflow.</div>');
+ const appr=S.appr.length?S.appr.slice(0,4).map(a=>`<div class="qa row" style="margin-top:8px"><b>${esc(a.remediation.action)}</b><span class="pill ${stC(a.remediation.risk)}">${a.remediation.risk} risk</span><span class="mono">${a.incident_id}</span><span class="sp"></span><button class="btn sm g" data-k="dec" data-a="${a.id}" data-d="approve">Approve</button><button class="btn sm d" data-k="dec" data-a="${a.id}" data-d="reject">Reject</button></div>`).join(''):'<div class="qa" style="margin-top:8px;color:var(--mu)">No approvals waiting for you.</div>';
+ let body='';
+ if(r==='viewer')body='<div class="note">You are in read-only mode. Pick Operator, Approver or Admin under “Acting as” to take actions.</div>';
+ if(r==='operator')body=drill+`<h3 style="margin:14px 0 0;font-size:13px">Needs your attention</h3>`+queue;
+ if(r==='approver')body=`<h3 style="margin:0;font-size:13px">Approval queue</h3>`+appr+`<h3 style="margin:14px 0 0;font-size:13px">Open incidents</h3>`+queue;
+ if(r==='admin')body=drill+`<div class="row" style="margin-top:10px"><button class="btn" data-r="services">${ic('server')} Simulator controls</button><button class="btn" data-r="ai">${ic('key')} AI providers</button><button class="btn d" data-k="reset">Reset simulator</button></div><h3 style="margin:14px 0 0;font-size:13px">Approval queue</h3>`+appr;
+ const hb=[[96,6,-14],[60,34,70],[42,2,150],[74,58,190],[28,22,250],[52,70,290]].map(([z,t,r])=>`<i class="hb" style="--s:${z}px;top:${t}px;right:${r}px"></i>`).join('');
+ const first=S.stats&&S.stats.total===0&&can('operator')?`<div class="qa" style="margin-top:14px"><b>Get started</b><br><small>1. Pick a failure type and press Simulate incident. 2. Press Auto-respond and watch the 11 stages run. 3. Approve the sensitive action when asked. 4. Optional: add your own AI key under AI Provider Settings.</small></div>`:'';
+ return `<div class="card hero" style="margin-bottom:14px">${hb}${head}${body}${first}</div>`}
+const footer=()=>`<div class="foot"><div class="row"><div><b style="font-size:18px;letter-spacing:-.03em">SHERP</b><br><small style="color:#9b9b9b">Self-Healing ERP Incident Response<br>Simulated ERP only · human approval for sensitive actions</small></div><span class="sp"></span><button class="btn fw" data-r="incidents">Incidents</button><button class="btn fw" data-r="audit">Audit logs</button><button class="btn fw" data-r="studio">Workflow Studio</button></div><div class="wm" aria-hidden="true">SHERP</div></div>`
+const V={
+overview(){const s=S.stats;if(!s)return'<div class="empty">Loading…</div>';const pct=v=>v==null?'n/a':Math.round(v*100)+'%',dur=v=>v==null?'n/a':v<120?Math.round(v)+'s':Math.round(v/60)+'m';
+ const st=[['Total incidents',s.total],['Open',s.open],['Critical (SEV-1)',s.critical],['Resolved',s.resolved],['Pending approvals',s.pending_approvals],['Recovery success',pct(s.recovery_success_rate)],['Avg resolution',dur(s.avg_resolution_seconds)]];
+ return `${roleHero()}
+ <div class="grid stats">${st.map((x,i)=>`<div class="card stat" style="--c:${['var(--info)','var(--warn)','var(--bad)','var(--ok)','var(--warn)','var(--ok)','var(--ac)'][i]}"><b>${x[1]}</b><span>${x[0]}</span></div>`).join('')}</div>
+ <div class="grid g2" style="margin-top:14px"><div class="card"><h3>Open incidents</h3>${S.inc.filter(i=>i.status!=='resolved').slice(0,6).map(i=>`<div class="row" style="padding:8px 0;border-bottom:1px solid var(--bd);cursor:pointer" data-open="${i.id}">${sevP(i.severity,i.severity_reason)}<span>${esc(i.title)}</span><span class="sp"></span>${stP(i.status)}</div>`).join('')||'<div class="empty">No open incidents. Simulate one above.</div>'}</div>
+ <div class="card"><h3>Live audit</h3>${tl(S.aud)}</div></div>
+ <div class="card" style="margin-top:14px"><h3>Service health</h3><div class="chips">${S.svc.map(x=>`<span class="chip svc ${x.health.healthy?'completed':'failed'}">${esc(x.name)} · ${(x.health.error_rate*100).toFixed(1)}%</span>`).join('')}</div></div>${footer()}`},
+incidents(){const l=S.inc.filter(i=>(S.sev==='all'||i.severity==S.sev)&&(i.title+i.service+i.id).toLowerCase().includes(S.q.toLowerCase()));l.sort((a,b)=>S.sort==='sev'?a.severity-b.severity:b.id.localeCompare(a.id));
+ return `<div class="tb"><input type="text" id="q" placeholder="Search incidents" value="${esc(S.q)}" aria-label="Search"><select id="fs" aria-label="Severity"><option value="all">All severities</option>${[1,2,3,4].map(n=>`<option value="${n}" ${S.sev==n?'selected':''}>SEV-${n}</option>`).join('')}</select><select id="so" aria-label="Sort"><option value="new">Newest first</option><option value="sev" ${S.sort==='sev'?'selected':''}>Highest severity</option></select><span class="sp"></span><button class="btn a" data-k="drill" ${gate('operator')}>${ic('bolt')} Simulate incident</button></div>
+ <div class="card scroll"><table><thead><tr><th>ID</th><th>Title</th><th>Sev</th><th>Status</th><th>Category</th><th>Service</th><th>Created</th></tr></thead><tbody>${l.map(i=>`<tr class="r${i.severity}" data-open="${i.id}"><td class="mono">${i.id}</td><td>${esc(i.title)}</td><td>${sevP(i.severity,i.severity_reason)}</td><td>${stP(i.status)}</td><td>${esc(i.category)}</td><td>${esc(i.service)}</td><td>${ago(i.created_at)}</td></tr>`).join('')}</tbody></table>${l.length?'':'<div class="empty">No incidents match. Use “Simulate incident” to create one.</div>'}</div>`},
+incident(){const d=S.d;if(!d)return'<div class="empty">Loading…</div>';const i=d.inc,ns=states(d),nx=nextStep(d),rca=d.an.root_cause,cl=d.an.classification;
+ return `<div class="row" style="margin-bottom:12px"><button class="btn" data-k="back">← Incidents</button><h2 style="margin:0;font-size:18px">${i.id} · ${esc(i.title)}</h2>${sevP(i.severity,i.severity_reason)} ${stP(i.status)}</div>
+ <div class="card" style="margin-bottom:14px"><div class="row"><button class="btn a" data-k="auto" ${S.busy||!can('operator')?'disabled':''}>${ic('bolt')} Auto-respond</button>
+ ${nx?`<button class="btn p" data-k="step" data-a="${nx[0]}" ${nx[0]==='wait'||S.busy||!can('operator')?'disabled':''}>${nx[1]}</button>`:''}<span class="sp"></span>
+ <button class="btn sm" data-k="rep" data-a="json">${ic('down',14)} JSON</button><button class="btn sm" data-k="rep" data-a="csv">${ic('down',14)} CSV</button><button class="btn sm" data-k="rep" data-a="pdf">${ic('down',14)} PDF</button></div>
+ <p style="margin:10px 0 6px;color:var(--mu);font-size:12.5px">Severity rule: ${esc(i.severity_reason)}</p><div class="chips">${NODES.map(n=>`<span class="chip ${ns[n.id]}">${n.title}</span>`).join('')}</div></div>
+ <div class="grid g2"><div class="card"><h3>Diagnosis</h3>${rca?`<p>${esc(rca.narrative)}</p><p><span class="pill neu">handled by ${esc(rca.provider)}</span> ${rca.insufficient_evidence?'<span class="pill warn">insufficient evidence</span>':''}</p>${rca.causes.map(c=>`<div style="margin:10px 0"><span class="tag hyp">AI hypothesis</span><b>${esc(c.cause)}</b><div class="bar" style="margin:5px 0"><i style="width:${c.confidence*100}%"></i></div><small>Confidence ${c.confidence} · evidence ${c.evidence_ids.slice(0,8).map(x=>'L'+x).join(', ')} · runbook ${esc(c.runbook)}</small></div>`).join('')}<small style="color:var(--mu)">${esc(rca.methodology)}</small>`:'<div class="empty">Not analysed yet.</div>'}
+ ${cl?`<h3 style="margin-top:14px">Facts</h3>${cl.facts.map(f=>`<div><span class="tag fact">detected fact</span>${esc(f.statement)}</div>`).join('')}${cl.missing_evidence.length?`<p><small>Missing: ${cl.missing_evidence.map(esc).join('; ')}</small></p>`:''}`:''}</div>
+ <div class="card"><h3>Remediation</h3>${d.rems.map(r=>`<div style="border:1px solid var(--bd);border-radius:10px;padding:10px;margin-bottom:10px"><div class="row"><b>${esc(r.action)}</b> <span class="pill ${stC(r.risk)}">${r.risk} risk</span> ${stP(r.risk_class)} <span class="sp"></span>${stP(r.status)}</div>
+ <small>${esc(r.plan.reason)}<br>Expected: ${esc(r.plan.expected)}<br>Side effects: ${esc(r.plan.side_effects)}<br>Rollback: ${esc(r.plan.rollback)}</small>${r.before?`<div class="mono" style="margin-top:6px">error rate ${(r.before.error_rate*100).toFixed(1)}% → ${(r.after.error_rate*100).toFixed(1)}%</div>`:''}
+ <div class="row" style="margin-top:8px">${r.status==='proposed'?`<button class="btn sm p" data-k="exec1" data-a="${r.id}" ${gate('operator')}>${r.risk_class==='sensitive'?'Request approval':'Execute'}</button>`:''}${r.status==='awaiting_approval'?`<span class="pill warn">approve in Approvals</span>`:''}${r.status==='executed'&&r.plan.rollback_supported?`<button class="btn sm d" data-k="rb" data-a="${r.id}" ${gate('approver')}>${ic('undo',14)} Roll back</button>`:''}</div></div>`).join('')||'<div class="empty">No plan yet.</div>'}
+ ${d.rec[0]?`<h3>Recovery</h3><p>${stP(d.rec[0].result)} ${esc(d.rec[0].summary)}</p>`:''}</div></div>
+ <div class="grid g2" style="margin-top:14px"><div class="card"><h3>Evidence logs</h3><div class="log mono">${d.logs.slice(0,12).map(l=>`L${l.id} ${esc(l.level)} ${esc(l.service)} ${esc(l.message)}`).join('\n')||'No logs'}</div></div><div class="card"><h3>Audit trail</h3>${tl(d.audit.slice().reverse())}</div></div>`},
+studio(){const d=S.d;const opts=S.inc.map(i=>`<option value="${i.id}" ${i.id===S.sel?'selected':''}>${i.id} · ${esc(i.title)}</option>`).join('');
+ if(!d)return `<div class="tb"><select id="ssel" aria-label="Incident">${opts}</select></div><div class="empty">No incidents yet. Create one from Overview with “Simulate incident”.</div>`;
+ const ns=states(d);return `<div class="tb"><select id="ssel" aria-label="Incident" style="min-width:260px">${opts}</select><button class="btn a" data-k="auto" ${S.busy||!can('operator')?'disabled':''}>${ic('bolt')} Auto-respond</button><span class="pill neu">live from backend · updates every 6s</span></div>
+ <div class="studio"><div class="canvas" id="cv"><div id="world"><svg id="edges"></svg>${NODES.map(n=>`<div class="node ${n.c} ${ns[n.id]} ${n.id===S.node?'sel':''}" data-n="${n.id}" style="left:${n.x}px;top:${n.y}px;background:var(--${n.c==='dark'?'n3':n.c})" tabindex="0"><span class="dot"></span>${ic(n.ic)}<b>${n.title}</b><small>${ns[n.id]==='idle'?n.sub:ns[n.id].replace('waiting','waiting for approval')+(timeOf(d,n.id)?' · '+timeOf(d,n.id):'')}</small></div>`).join('')}</div>
+ <div class="ctl"><button class="btn" data-k="zi" aria-label="Zoom in">${ic('plus')}</button><button class="btn" data-k="zo" aria-label="Zoom out">${ic('minus')}</button><button class="btn" data-k="fit" aria-label="Fit view">${ic('fit')}</button></div></div>
+ <div class="card insp">${insp(d,ns)}</div></div>`},
+approvals(){const dec=(a)=>can('approver')?`<button class="btn g" data-k="dec" data-a="${a.id}" data-d="approve">Approve</button><button class="btn d" data-k="dec" data-a="${a.id}" data-d="reject">Reject</button>`:'<span class="pill neu">Switch to Approver to decide</span>';
+ return `${S.cfg&&S.cfg.self_approval?'<p class="note" style="margin-bottom:14px">Personal workspace: you can approve the actions you request. Every decision is still recorded in the audit trail.</p>':''}<div class="grid g2">${S.appr.map(a=>`<div class="card"><div class="row"><b>${esc(a.remediation.action)}</b><span class="pill ${stC(a.remediation.risk)}">${a.remediation.risk} risk</span><span class="sp"></span><span class="mono">${a.incident_id}</span></div><p><b>Why approval:</b> sensitive operation (${a.remediation.risk_class}).<br><b>Expected:</b> ${esc(a.remediation.plan.expected)}<br><b>Side effects:</b> ${esc(a.remediation.plan.side_effects)}<br><b>Rollback:</b> ${esc(a.remediation.plan.rollback)}</p><small>Requested by ${esc(a.requested_by)} · you cannot decide your own request.</small><div class="row" style="margin-top:10px">${dec(a)}</div></div>`).join('')||'<div class="card empty" style="grid-column:1/-1">No pending approvals.</div>'}</div>
+ <div class="card scroll" style="margin-top:14px"><h3>Approval history</h3><table><thead><tr><th>#</th><th>Incident</th><th>Status</th><th>Requested by</th><th>Decided by</th><th>Time</th></tr></thead><tbody>${S.apprAll.map(a=>`<tr><td>${a.id}</td><td>${a.incident_id}</td><td>${stP(a.status)}</td><td>${esc(a.requested_by)}</td><td>${esc(a.decided_by||'—')}</td><td>${tm(a.decided_at||a.requested_at)}</td></tr>`).join('')}</tbody></table></div>`},
+kb(){return `<div class="tb"><input type="text" id="kq" placeholder="Search runbooks and past incidents" value="${esc(S.kq)}" aria-label="Search knowledge base"></div><div class="grid g2">${S.kb.map(d=>`<div class="card"><div class="row"><b>${esc(d.title)}</b><span class="sp"></span><span class="pill neu">${esc(d.slug)} · v${d.version}</span></div><p>${esc(d.body)}</p></div>`).join('')||'<div class="empty">No matching documents.</div>'}</div>`},
+services(){const pats=Object.entries(PL).map(([k,v])=>`<option value="${k}">${v}</option>`).join('');
+ return `<div class="grid g2">${S.svc.map(x=>`<div class="card"><div class="row"><b>${esc(x.name)}</b><span class="sp"></span><span class="pill ${x.health.healthy?'good':'bad'}">${x.health.healthy?'healthy':'degraded'}</span></div><p class="mono">error ${(x.health.error_rate*100).toFixed(1)}% · ${x.health.latency_ms}ms${x.health.fault?' · fault: '+esc(x.health.fault):''}</p><small>Depends on: ${x.depends_on.join(', ')||'none'}</small></div>`).join('')}</div>
+ <div class="card" style="margin-top:14px"><h3>Simulator controls (admin)</h3><div class="row"><select id="isvc" style="width:auto" aria-label="Service">${S.svc.map(x=>`<option>${esc(x.name)}</option>`).join('')}</select><select id="ipat" style="width:auto" aria-label="Fault">${pats}</select><button class="btn p" data-k="inject" ${gate('admin')}>Inject fault</button><button class="btn" data-k="reset" ${gate('admin')}>Reset simulator</button></div><p style="color:var(--mu);font-size:12.5px">The executor only ever acts on this synthetic environment.</p></div>`},
+audit(){return `<div class="card"><h3>Audit events (latest 100)</h3>${tl(S.aud)}</div>`},
+ai(){if(!can('admin'))return'<div class="card"><h3>AI provider settings</h3><p>These settings are protected. Switch “Acting as” to Admin to view or change them.</p></div>';const c=S.set;if(!c)return'<div class="empty">Loading…</div>';const cr=c.credentials.find(x=>x.provider===c.fallback);
+ return `<div class="card" style="max-width:660px"><h3>AI provider settings</h3><p class="note">${esc(c.cost_warning)} The app works fully without any key: if the local model is unavailable it uses deterministic analysis.</p>
+ ${c.hosted?'<p class="note">This is a hosted deployment, so the server cannot reach an Ollama running on your computer. Use your own API key below, or leave everything off to use the built-in analysis.</p>':''}
+ <label for="pp">Primary model</label><select id="pp"><option value="none" ${c.primary==='none'?'selected':''}>No local model</option><option value="ollama" ${c.primary==='ollama'?'selected':''} ${c.hosted?'disabled':''}>Local Ollama (this machine)</option></select>
+ <div id="ob" style="display:${c.primary==='ollama'?'block':'none'}"><label for="om">Ollama model</label><input type="text" id="om" value="${esc(c.ollama_model)}"><label for="ou">Ollama URL</label><input type="text" id="ou" value="${esc(c.ollama_url)}"></div>
+ <label for="preset">Quick setup for your own API key</label><select id="preset"><option value="">Choose a provider…</option><option value="groq">Groq (free tier available)</option><option value="openrouter">OpenRouter (free models available)</option><option value="gemini">Google Gemini (free tier via AI Studio)</option><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option></select>
+ <small style="color:var(--mu)">Free tiers and model names change. If Test fails, check the provider's current model list.</small>
+ <label for="fb">Fallback provider (optional)</label><select id="fb">${[['none','None (deterministic only)'],['openai','OpenAI-compatible API'],['anthropic','Anthropic API'],['gemini','Google Gemini API']].map(o=>`<option value="${o[0]}" ${c.fallback===o[0]?'selected':''}>${o[1]}</option>`).join('')}</select>
+ <label for="fu">API base URL (OpenAI-compatible only)</label><input type="text" id="fu" value="${esc(c.fb_base_url)}" placeholder="https://api.openai.com/v1"><label for="fm">Model name</label><input type="text" id="fm" value="${esc(c.fb_model)}">
+ <label for="fk">API key</label><input type="password" id="fk" autocomplete="off" placeholder="${cr?cr.masked+' saved (leave blank to keep)':'Paste key'}">
+ <label style="display:flex;gap:8px;align-items:center;margin-top:12px"><input type="checkbox" id="fe" ${c.fallback_enabled?'checked':''}> Enable fallback</label><label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="fc"> I understand this provider may charge my account</label>
+ <p>Status: ${stP(c.status.startsWith('Connected')?'completed':c.status.startsWith('Failed')?'failed':'pending')} <small>${esc(c.status)} · last tested ${c.last_tested?tm(c.last_tested):'never'} · fallback ${c.fallback_status}</small></p>
+ <div class="row">${c.primary==='ollama'?'<button class="btn" data-k="ptest" data-a="ollama">Test Ollama</button>':''}<button class="btn" data-k="ptest" data-a="${c.fallback}" ${c.fallback==='none'||!cr?'disabled':''}>Test fallback</button><button class="btn p" data-k="psave">Save configuration</button><button class="btn d" data-k="pdel" ${cr?'':'disabled'}>Remove key</button></div></div>`}};
+function timeOf(d,id){const e=d.audit.slice().reverse().find(a=>a.event===EV[id]);return e?tm(e.ts):''}
+function insp(d,ns){const n=NODES.find(x=>x.id===S.node),T=['Details','Input','Output','Logs','Configuration'];let b='';
+ const out={intake:d.inc,logs:d.logs.slice(0,10),cls:d.an.classification,evi:d.evi,rca:d.an.root_cause,risk:d.rems.map(r=>r.plan),plan:d.rems.map(r=>r.plan),appr:d.rems.map(r=>r.approval).filter(Boolean),exec:d.rems.map(r=>({action:r.action,status:r.status,before:r.before,after:r.after,result:r.result})),ver:d.rec,rep:{formats:['json','csv','pdf']}}[n.id];
+ const act={cls:['classify','Run classification'],evi:['evidence','Collect evidence'],rca:['rca','Run root cause analysis'],risk:['plan','Plan remediation'],plan:['plan','Plan remediation'],exec:['exec','Execute proposed actions'],ver:['verify','Verify recovery']}[n.id];
+ if(S.tab==='Details'){b=`<p>${n.sub}</p><p>Status: ${stP(ns[n.id])}</p>${timeOf(d,n.id)?`<p>Completed at ${timeOf(d,n.id)}</p>`:''}${act?`<button class="btn p" data-k="step" data-a="${act[0]}" ${S.busy||!can('operator')?'disabled':''}>${act[1]}</button>`:''}`;
+  if(n.id==='appr')b+=S.d.rems.map(r=>r.approval).filter(a=>a&&a.status==='pending').map(a=>`<div class="row" style="margin-top:8px"><span>Approval #${a.id}</span><button class="btn g sm" data-k="dec" data-a="${a.id}" data-d="approve" ${gate('approver')}>Approve</button><button class="btn d sm" data-k="dec" data-a="${a.id}" data-d="reject" ${gate('approver')}>Reject</button></div>`).join('')||'<p><small>No pending approval for this incident.</small></p>'}
+ if(S.tab==='Input')b=`<div class="log mono">${esc(JSON.stringify({incident:d.inc.id,service:d.inc.service,log_records:d.logs.length,upstream:NODES[NODES.findIndex(x=>x.id===n.id)-1]?.id||null},null,1))}</div>`;
+ if(S.tab==='Output')b=out&&(!Array.isArray(out)||out.length)?`<div class="log mono">${esc(JSON.stringify(out,null,1))}</div>`:'<div class="empty">No output yet. Run this step.</div>';
+ if(S.tab==='Logs')b=tl(d.audit.filter(a=>a.event===EV[n.id]))||'';
+ if(S.tab==='Configuration')b=`<div class="log mono">${esc(JSON.stringify({timeout_s:30,max_attempts:3,approval_required:['appr','exec'].includes(n.id)?'sensitive actions':'no',target:'simulated ERP only'},null,1))}</div>`;
+ return `<h3 class="row" style="gap:8px">${ic(n.ic)} ${n.title}</h3><div class="tabs">${T.map(t=>`<button data-tab="${t}" class="${t===S.tab?'on':''}">${t}</button>`).join('')}</div>${b}`}
+/* ---------- render ---------- */
+function drawEdges(){const s=$('#edges');if(!s)return;const E=NODES.slice(1).map((n,i)=>[NODES[i],n]);s.innerHTML=E.map(([a,b])=>{const x1=a.x+88,y1=a.y+40,x2=b.x+88,y2=b.y+40,h=Math.abs(x2-x1)>Math.abs(y2-y1);
+ const d=h?`M${x1+(x2>x1?88:-88)} ${y1} C${(x1+x2)/2} ${y1},${(x1+x2)/2} ${y2},${x2+(x2>x1?-88:88)} ${y2}`:`M${x1} ${y1+40} C${x1} ${(y1+y2)/2},${x2} ${(y1+y2)/2},${x2} ${y2-40}`;const ok=S.d&&nstate(S.d,a.id)==='completed';
+ return `<path d="${d}" fill="none" stroke="${ok?'var(--done)':'var(--dot)'}" stroke-width="2" ${ok?'':'stroke-dasharray="5 4"'}/>`}).join('')}
+const view=()=>{const w=$('#world');if(w)w.style.transform=`translate(${S.pan[0]}px,${S.pan[1]}px) scale(${S.zoom})`};
+function render(){const r=S.route;$('#title').textContent=r==='incident'?'Incident':NAV.find(n=>n[0]===r).at(1);
+ $('#nav').innerHTML=NAV.filter(n=>n[0]!=='ai'||can('admin')).map(n=>`<button data-r="${n[0]}" class="${n[0]===r||(r==='incident'&&n[0]==='incidents')?'on':''}">${ic(n[2])}<span class="lb">${n[1]}</span>${n[0]==='approvals'&&S.pc?`<span class="badge lb">${S.pc}</span>`:''}</button>`).join('');
+ const ch=$('#chip');if(ch)ch.innerHTML=`<b>${esc(S.me.name)}</b><br><small>${ROLEINFO[S.me.role][0]} · ${S.me.role}</small>`;const h=$('#hp');h.textContent=S.online?`API online · ${S.me.name} (${S.me.role})`:'API offline';h.className='pill '+(S.online?'good':'bad');
+ if(document.activeElement&&['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)&&document.activeElement.id&&r!=='studio'&&r!=='overview'&&S._keep)return;
+ if(S.keepForm){S.keepForm=false;return}$('#view').innerHTML=V[r]();drawEdges();if(r==='studio'&&!S.fitted&&$('#cv')&&$('#cv').clientWidth){S.zoom=Math.min(1,$('#cv').clientWidth/960,$('#cv').clientHeight/480);S.pan=[10,10];S.fitted=1}view();document.querySelectorAll('[data-i]').forEach(e=>e.outerHTML=ic(e.dataset.i))}
+const go=r=>{S.route=r;S.set=null;load()};
+/* ---------- actions ---------- */
+const FORMS=['ai','services'];
+async function run(fn){if(S.busy)return;S.busy=true;if(!FORMS.includes(S.route))render();try{await fn()}catch(e){toast(e.message,1);if(FORMS.includes(S.route))S.keepForm=true}S.busy=false;await load()}
+const ep=(p,m='POST',b)=>call(p,{m,b});
+const STEP={evidence:'/analyse',classify:'/classify',rca:'/root-cause',plan:'/remediation-plan',verify:'/verify'};
+async function step(a){const i=S.sel;
+ if(a==='exec'){for(const r of S.d.rems.filter(x=>x.status==='proposed'))await ep(`/remediation/${r.id}/execute`);toast('Execution requested')}
+ else{const r=await ep(`/incidents/${i}${STEP[a]}`);if(a==='verify')toast('Verification: '+r.result.replace(/_/g,' '));}}
+document.addEventListener('click',e=>{const t=e.target.closest('[data-r],[data-open],[data-n],[data-tab],[data-k]');if(!t)return;const D=t.dataset;
+ if(D.r)return go(D.r);if(D.open){S.sel=D.open;S.d=null;S.route='incident';return load()}if(D.n&&!S.drag){S.node=D.n;return render()}if(D.tab){S.tab=D.tab;return render()}
+ const k=D.k,a=D.a;
+ if(k==='collapse')$('#side').classList.toggle('c');
+ if(k==='theme')document.documentElement.dataset.theme=document.documentElement.dataset.theme==='dark'?'light':'dark';
+ if(k==='back')go('incidents');
+ if(k==='signin'||k==='signup')doAuth(k);
+ if(k==='signout')logout();
+ if(k==='drill')run(async()=>{const i=await ep('/simulator/drill','POST',{pattern:S.drill});S.sel=i.id;S.d=null;S.route='incident';toast(i.id+' created. Press Auto-respond.')});
+ if(k==='auto')run(async()=>{const r=await ep(`/incidents/${S.sel}/auto-respond`);toast(r.message)});
+ if(k==='step')run(()=>step(a));
+ if(k==='exec1')run(async()=>{const r=await ep(`/remediation/${a}/execute`);toast(r.message||'Executed')});
+ if(k==='rb')run(async()=>{await ep(`/remediation/${a}/rollback`);toast('Rolled back')});
+ if(k==='dec')run(async()=>{const r=await ep(`/approvals/${a}/decision`,'POST',{decision:D.d});toast('Request '+r.approval.status);if(D.d==='approve'&&can('operator'))await ep(`/incidents/${r.approval.incident_id}/verify`).then(v=>toast('Verification: '+v.result.replace(/_/g,' ')))});
+ if(k==='rep')download(a);
+ if(k==='zi'){S.zoom=Math.min(1.6,S.zoom+.15);view()}if(k==='zo'){S.zoom=Math.max(.4,S.zoom-.15);view()}if(k==='fit'){const c=$('#cv');S.zoom=Math.min(1,c.clientWidth/960,c.clientHeight/480);S.pan=[10,10];view()}
+ if(k==='inject')run(async()=>{await ep('/simulator/inject','POST',{service:$('#isvc').value,pattern:$('#ipat').value});toast('Fault injected')});
+ if(k==='reset')run(async()=>{await ep('/simulator/reset');toast('Simulator reset')});
+ if(k==='psave')run(async()=>{const k2=$('#fk').value;S.set=await ep('/ai/settings','POST',{primary:$('#pp').value,ollama_url:$('#ou').value,ollama_model:$('#om').value,fallback:$('#fb').value,fallback_enabled:$('#fe').checked,fb_base_url:$('#fu').value,fb_model:$('#fm').value,api_key:k2||null,consent_costs:$('#fc').checked});toast('Configuration saved')});
+ if(k==='ptest')run(async()=>{const r=await ep('/ai/providers/test','POST',{provider:a});toast(r.ok?r.detail:r.detail,!r.ok)});
+ if(k==='pdel')run(async()=>{await call('/ai/credentials/'+S.set.credentials.find(x=>x.provider===S.set.fallback).id,{m:'DELETE'});toast('Key removed')})});
+async function download(f){try{const r=await fetch(`/api/v1/incidents/${S.sel}/report?format=${f}`,{headers:{Authorization:'Bearer '+tok()}});if(!r.ok)throw new Error('Report failed');const u=URL.createObjectURL(await r.blob()),a=document.createElement('a');a.href=u;a.download=`${S.sel}.${f}`;a.click();URL.revokeObjectURL(u)}catch(e){toast(e.message,1)}}
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.closest('#login'))doAuth('signin')});
+document.addEventListener('input',e=>{const i=e.target.id;if(i==='q'||i==='kq'){S[i]=e.target.value;const p=e.target.selectionStart;if(i==='kq')return clearTimeout(S.kt),S.kt=setTimeout(async()=>{S.kb=S.kq?await call('/knowledge/search?q='+encodeURIComponent(S.kq)):await call('/runbooks');render();const f=$('#kq');f.focus();f.setSelectionRange(p,p)},250);render();const f=$('#q');f.focus();f.setSelectionRange(p,p)}});
+document.addEventListener('change',e=>{const i=e.target.id,v=e.target.value;if(i==='fs'){S.sev=v;render()}if(i==='so'){S.sort=v;render()}if(i==='drill')S.drill=v;if(i==='ssel'){S.sel=v;S.d=null;load()}
+ if(i==='pp')$('#ob').style.display=v==='ollama'?'block':'none';
+ if(i==='preset'&&v){const P={groq:['openai','https://api.groq.com/openai/v1','llama-3.1-8b-instant'],openrouter:['openai','https://openrouter.ai/api/v1','meta-llama/llama-3.3-70b-instruct:free'],gemini:['gemini','','gemini-2.0-flash'],openai:['openai','https://api.openai.com/v1','gpt-4o-mini'],anthropic:['anthropic','','claude-haiku-5-5']}[v];$('#fb').value=P[0];$('#fu').value=P[1];$('#fm').value=P[2];$('#fk').focus()}
+ if(i==='role'){if(v==='custom'){$('#ctok').style.display='';$('#ctok').focus();return}S.tok=v;sessionStorage.tok=v;$('#ctok').style.display='none';S.set=null;S.route='overview';load()}
+ if(i==='ctok'){S.tok=v;sessionStorage.tok=v;load()}});
+/* canvas drag + pan + wheel */
+let dr=null;document.addEventListener('pointerdown',e=>{if(!e.target.closest('#cv')||e.target.closest('.ctl'))return;const n=e.target.closest('.node');dr={n:n&&NODES.find(x=>x.id===n.dataset.n),x:e.clientX,y:e.clientY,m:false}});
+document.addEventListener('pointermove',e=>{if(!dr)return;const dx=e.clientX-dr.x,dy=e.clientY-dr.y;if(Math.abs(dx)+Math.abs(dy)>3)dr.m=true;if(!dr.m)return;dr.x=e.clientX;dr.y=e.clientY;
+ if(dr.n){dr.n.x+=dx/S.zoom;dr.n.y+=dy/S.zoom;const el=$(`[data-n="${dr.n.id}"]`);el.style.left=dr.n.x+'px';el.style.top=dr.n.y+'px';drawEdges()}else{S.pan[0]+=dx;S.pan[1]+=dy;view()}});
+document.addEventListener('pointerup',()=>{if(dr&&dr.m){S.drag=true;setTimeout(()=>S.drag=false,0)}dr=null});
+document.addEventListener('wheel',e=>{if(e.target.closest('#cv')){e.preventDefault();S.zoom=Math.min(1.6,Math.max(.4,S.zoom+(e.deltaY<0?.08:-.08)));view()}},{passive:false});
+let rz;addEventListener('resize',()=>{clearTimeout(rz);rz=setTimeout(()=>{S.fitted=0;if(S.route==='studio')render()},200)});
+setInterval(()=>{const a=document.activeElement;if(!S.busy&&!document.hidden&&!(sbMode()&&!S.sess)&&!(a&&['INPUT','TEXTAREA'].includes(a.tagName))&&['overview','incidents','incident','studio','approvals','services','audit'].includes(S.route))load()},6000);
+function showLogin(msg){let l=$('#login');if(!l){l=document.createElement('div');l.id='login';document.body.append(l)}
+ l.innerHTML=`<div class="lg"><div class="logo" style="margin-bottom:14px"><i data-i="refresh"></i></div><h2 class="big">Welcome to <span class="hl">SHERP</span></h2><p style="color:var(--mu);margin:6px 0 16px">Sign in to your private workspace. Your incidents, simulator and AI keys are only visible to you.</p>
+ <label for="em">Email</label><input type="text" id="em" autocomplete="email"><label for="pw">Password</label><input type="password" id="pw" autocomplete="current-password">
+ <p id="lgm" class="note" style="margin:12px 0 0;display:${msg?'block':'none'}">${esc(msg||'')}</p>
+ <div class="row" style="margin-top:14px"><button class="btn p" data-k="signin">Sign in</button><button class="btn" data-k="signup">Create account</button></div></div>`;
+ l.querySelectorAll('[data-i]').forEach(e=>e.outerHTML=ic(e.dataset.i))}
+const lgMsg=m=>{const e=$('#lgm');if(e){e.textContent=m;e.style.display='block'}};
+async function doAuth(kind){try{const email=$('#em').value.trim(),password=$('#pw').value;if(!email||!password)return lgMsg('Enter your email and password.');
+ const d=await sbAuth(kind==='signup'?'signup':'token?grant_type=password',{email,password});
+ if(!d.access_token)return lgMsg('Account created. Check your email to confirm it, then sign in.');
+ setSess(d);$('#login')?.remove();S.route='overview';load()}catch(e){lgMsg(e.message)}}
+async function boot(){try{S.cfg=await (await fetch('/api/v1/config')).json()}catch(e){S.cfg={auth_mode:'tokens'}}
+ if(sbMode()){$('#role').style.display=$('#rolelbl').style.display='none';$('#signout').style.display='';try{S.sess=JSON.parse(sessionStorage.sess||'null')}catch(e){}
+  if(!S.sess)return showLogin()}
+ else $('#role').value=S.tok.startsWith('dev-')?S.tok:'custom';
+ load()}
+document.querySelectorAll('[data-i]').forEach(e=>e.outerHTML=ic(e.dataset.i));boot();
+</script></body></html>
