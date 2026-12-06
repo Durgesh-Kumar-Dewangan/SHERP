@@ -42,6 +42,21 @@ def classify_action(name: str) -> str:
     if name in PROHIBITED or name not in ACTIONS: return "prohibited"
     return ACTIONS[name]["cls"]
 
+def requires_approval(name: str) -> bool:
+    return name in ACTIONS and bool(ACTIONS[name]["fixes"])
+
+def dependency_health(sim, service: str) -> list[dict]:
+    seen = {service}
+    result = []
+    def visit(name):
+        for dependency in SERVICES[name]:
+            if dependency in seen: continue
+            seen.add(dependency)
+            result.append(dict(service=dependency, health=sim.health(dependency)))
+            visit(dependency)
+    visit(service)
+    return result
+
 # ---------- parsing ----------
 LOG_RE = re.compile(r"^(?P<ts>\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d\S*)\s+(?P<level>DEBUG|INFO|WARN|WARNING|ERROR|CRITICAL)\s+\[?(?P<service>[\w.-]+)\]?\s+(?P<msg>.*)$")
 def _lvl(x): x = str(x).upper(); return "WARN" if x == "WARNING" else x
@@ -187,6 +202,7 @@ class Simulator:
     def restore(self, service, state): self.svc[service] = dict(state)
 
 def verify_result(before: dict, after: dict) -> str:
+    if before["healthy"] and before["error_rate"] < 0.02: return "awaiting_investigation"
     if after["healthy"] and after["error_rate"] < 0.02: return "resolved"
     if after["error_rate"] < before["error_rate"] * 0.8 or (not before["healthy"] and after["healthy"]): return "partially_resolved"
     return "verification_failed"

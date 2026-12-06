@@ -51,7 +51,9 @@ def test_knowledge_search_and_versions(c):
 
 def test_evidence_links_logs_and_runbooks(c):
     i = mk(c); ev = c.post(f"/api/v1/incidents/{i['id']}/analyse", headers=H("operator")).json()
-    assert {e["kind"] for e in ev} == {"log_group", "knowledge"}
+    assert {e["kind"] for e in ev} == {"log_group", "knowledge", "dependency"}
+    assert any(e["ref"] == "RB-DB-007" and e["data"]["body"] for e in ev)
+    assert {e["ref"] for e in ev if e["kind"] == "dependency"} == {"database", "auth"}
 
 def test_planning_uses_registry_and_risk_classes(c):
     i = mk(c); investigate(c, i["id"]); rems = c.get(f"/api/v1/incidents/{i['id']}/remediation", headers=H("viewer")).json()
@@ -82,18 +84,25 @@ def test_rejection_blocks_execution(c):
     i = mk(c); investigate(c, i["id"]); rid = c.get(f"/api/v1/incidents/{i['id']}/remediation", headers=H("viewer")).json()[0]["id"]
     c.post(f"/api/v1/remediation/{rid}/execute", headers=H("operator")); aid = c.get("/api/v1/approvals/pending", headers=H("viewer")).json()[0]["id"]
     assert c.post(f"/api/v1/approvals/{aid}/decision", json=dict(decision="reject"), headers=H("approver")).json()["remediation"]["status"] == "rejected"
+    assert c.get(f"/api/v1/incidents/{i['id']}", headers=H("viewer")).json()["status"] == "escalated"
     assert c.post(f"/api/v1/remediation/{rid}/execute", headers=H("operator")).status_code == 409
     assert c.get("/api/v1/simulator/state", headers=H("viewer")).json()["purchase-order"]["healthy"] is True
 
-def test_low_risk_runs_without_approval_and_retry_policy(c):
+def test_corrective_actions_require_approval_and_retry_policy(c):
     logs = "2026-12-04T10:00:00Z ERROR payment 504 Gateway Timeout from erp\n2026-12-04T10:00:01Z ERROR payment upstream request timed out after 8000ms\n2026-12-04T10:00:02Z ERROR payment deadline exceeded"
     i = mk(c, logs=logs, service="payment"); investigate(c, i["id"]); c.post("/api/v1/simulator/inject", json=dict(service="payment", pattern="api_timeout"), headers=H("admin"))
     rid = c.get(f"/api/v1/incidents/{i['id']}/remediation", headers=H("viewer")).json()[0]["id"]
-    c.post("/api/v1/simulator/transient/2", headers=H("admin"))               # two transient failures, third attempt succeeds
-    r = c.post(f"/api/v1/remediation/{rid}/execute", headers=H("operator")); assert r.status_code == 200 and r.json()["status"] == "executed" and r.json()["result"]["attempts"] == 3
+    c.post("/api/v1/simulator/transient/2", headers=H("admin"))
+    assert c.post(f"/api/v1/remediation/{rid}/execute", headers=H("operator")).status_code == 202
+    assert c.get("/api/v1/simulator/state", headers=H("viewer")).json()["payment"]["fault"] == "api_timeout"
+    approval = c.get("/api/v1/approvals/pending", headers=H("viewer")).json()[0]
+    r = c.post(f"/api/v1/approvals/{approval['id']}/decision", json=dict(decision="approve"), headers=H("approver")).json()
+    assert r["remediation"]["status"] == "executed" and r["remediation"]["result"]["attempts"] == 3
     j = mk(c, logs=logs, service="payment"); investigate(c, j["id"]); rid2 = c.get(f"/api/v1/incidents/{j['id']}/remediation", headers=H("viewer")).json()[0]["id"]
     c.post("/api/v1/simulator/transient/5", headers=H("admin"))
-    assert c.post(f"/api/v1/remediation/{rid2}/execute", headers=H("operator")).json()["status"] == "failed"
+    assert c.post(f"/api/v1/remediation/{rid2}/execute", headers=H("operator")).status_code == 202
+    approval = c.get("/api/v1/approvals/pending", headers=H("viewer")).json()[0]
+    assert c.post(f"/api/v1/approvals/{approval['id']}/decision", json=dict(decision="approve"), headers=H("approver")).json()["remediation"]["status"] == "failed"
 
 def test_rollback_restores_state(c):
     i = mk(c); investigate(c, i["id"]); c.post("/api/v1/simulator/inject", json=dict(service="purchase-order", pattern="db_pool"), headers=H("admin"))
@@ -102,10 +111,95 @@ def test_rollback_restores_state(c):
     assert c.post(f"/api/v1/remediation/{rid}/rollback", headers=H("operator")).status_code == 403
     assert c.post(f"/api/v1/remediation/{rid}/rollback", headers=H("approver")).json()["status"] == "rolled_back"
     assert c.get("/api/v1/simulator/state", headers=H("viewer")).json()["purchase-order"]["fault"] == "db_pool"
+    assert c.post(f"/api/v1/remediation/{rid}/execute", headers=H("operator")).status_code == 409
+    assert c.get("/api/v1/simulator/state", headers=H("viewer")).json()["purchase-order"]["fault"] == "db_pool"
+
+def test_concurrent_approval_only_executes_once(c):
+    from concurrent.futures import ThreadPoolExecutor
+    i = c.post("/api/v1/simulator/drill", json=dict(pattern="db_pool"), headers=H("operator")).json()
+    c.post(f"/api/v1/incidents/{i['id']}/auto-respond", headers=H("operator"))
+    approval = c.get("/api/v1/approvals/pending", headers=H("viewer")).json()[0]
+    def decide():
+        return c.post(f"/api/v1/approvals/{approval['id']}/decision", json=dict(decision="approve"), headers=H("approver"))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(lambda _: decide(), range(2)))
+    assert sorted(r.status_code for r in responses) == [200, 409]
+    action = next(r.json()["remediation"]["action"] for r in responses if r.status_code == 200)
+    events = c.get(f"/api/v1/incidents/{i['id']}/audit", headers=H("viewer")).json()
+    assert sum(event["event"] == "Remediation executed" and event["detail"]["action"] == action for event in events) == 1
+
+def test_failed_approved_action_cannot_reuse_approval(c):
+    i = c.post("/api/v1/simulator/drill", json=dict(pattern="db_pool"), headers=H("operator")).json()
+    c.post(f"/api/v1/incidents/{i['id']}/auto-respond", headers=H("operator"))
+    approval = c.get("/api/v1/approvals/pending", headers=H("viewer")).json()[0]
+    c.post("/api/v1/simulator/transient/5", headers=H("admin"))
+    result = c.post(f"/api/v1/approvals/{approval['id']}/decision", json=dict(decision="approve"), headers=H("approver")).json()
+    assert result["remediation"]["status"] == "failed"
+    assert result["verification"]["result"] == "verification_failed"
+    assert c.post(f"/api/v1/remediation/{result['remediation']['id']}/execute", headers=H("operator")).status_code == 409
+    assert c.get(f"/api/v1/incidents/{i['id']}", headers=H("viewer")).json()["status"] == "escalated"
 
 def test_verification_never_claims_success_without_execution(c):
     i = mk(c); assert c.post(f"/api/v1/incidents/{i['id']}/verify", headers=H("operator")).json()["result"] == "awaiting_investigation"
     assert c.patch(f"/api/v1/incidents/{i['id']}", json=dict(status="resolved"), headers=H("operator")).status_code == 409
+
+def test_approval_verifies_recovery_without_browser(c):
+    i = c.post("/api/v1/simulator/drill", json=dict(pattern="db_pool"), headers=H("operator")).json()
+    c.post(f"/api/v1/incidents/{i['id']}/auto-respond", headers=H("operator"))
+    approval = c.get("/api/v1/approvals/pending", headers=H("viewer")).json()[0]
+    result = c.post(f"/api/v1/approvals/{approval['id']}/decision", json=dict(decision="approve"), headers=H("approver")).json()
+    assert result["verification"]["result"] == "resolved"
+    assert c.get(f"/api/v1/incidents/{i['id']}", headers=H("viewer")).json()["status"] == "resolved"
+
+
+def test_verification_does_not_override_pending_or_rejected_remediation(c):
+    from app.db import Incident, Remediation
+    incident = c.post("/api/v1/simulator/drill", json=dict(pattern="db_pool"), headers=H("operator")).json()
+    incident_id = incident["id"]
+    c.post(f"/api/v1/incidents/{incident_id}/auto-respond", headers=H("operator"))
+    approval = c.get("/api/v1/approvals/pending", headers=H("viewer")).json()[0]
+    assert c.post(f"/api/v1/approvals/{approval['id']}/decision", json=dict(decision="approve"), headers=H("approver")).json()["verification"]["result"] == "resolved"
+    with SessionLocal() as db:
+        db.get(Incident, incident_id).status = "awaiting_approval"
+        extra = Remediation(incident_id=incident_id, action="refresh_pool", service=incident["service"], risk_class="sensitive", risk="high", status="awaiting_approval", plan={}, idempotency_key=f"{incident_id}-extra")
+        db.add(extra); db.commit(); extra_id = extra.id
+    before = len(c.get(f"/api/v1/incidents/{incident_id}/recovery", headers=H("viewer")).json())
+    assert c.post(f"/api/v1/incidents/{incident_id}/verify", headers=H("operator")).status_code == 409
+    assert c.get(f"/api/v1/incidents/{incident_id}", headers=H("viewer")).json()["status"] == "awaiting_approval"
+    assert len(c.get(f"/api/v1/incidents/{incident_id}/recovery", headers=H("viewer")).json()) == before
+    with SessionLocal() as db:
+        db.get(Remediation, extra_id).status = "rejected"
+        db.get(Incident, incident_id).status = "escalated"
+        db.commit()
+    result = c.post(f"/api/v1/incidents/{incident_id}/verify", headers=H("operator")).json()
+    assert result["result"] == "verification_failed" and result["remediation_id"] == extra_id
+    assert c.get(f"/api/v1/incidents/{incident_id}", headers=H("viewer")).json()["status"] == "escalated"
+
+
+def test_healthy_baseline_is_not_proof_of_recovery(c):
+    i = mk(c); investigate(c, i["id"])
+    rid = c.get(f"/api/v1/incidents/{i['id']}/remediation", headers=H("viewer")).json()[0]["id"]
+    c.post(f"/api/v1/remediation/{rid}/execute", headers=H("operator"))
+    approval = c.get("/api/v1/approvals/pending", headers=H("viewer")).json()[0]
+    result = c.post(f"/api/v1/approvals/{approval['id']}/decision", json=dict(decision="approve"), headers=H("approver")).json()
+    assert result["verification"]["result"] == "awaiting_investigation"
+    assert c.get(f"/api/v1/incidents/{i['id']}", headers=H("viewer")).json()["status"] == "investigating"
+
+
+def test_unhealthy_dependency_prevents_resolution(c):
+    c.post('/api/v1/simulator/inject', json=dict(service='auth', pattern='config'), headers=H('admin'))
+    i = mk(c)
+    c.post('/api/v1/simulator/inject', json=dict(service='purchase-order', pattern='db_pool'), headers=H('admin'))
+    response = c.post(f"/api/v1/incidents/{i['id']}/auto-respond", headers=H('operator')).json()
+    assert response['awaiting_approval'] == 1
+    evidence = c.get(f"/api/v1/incidents/{i['id']}/evidence", headers=H('viewer')).json()
+    assert any(e['kind'] == 'dependency' and e['ref'] == 'auth' and not e['data']['healthy'] for e in evidence)
+    approval = c.get('/api/v1/approvals/pending', headers=H('viewer')).json()[0]
+    result = c.post(f"/api/v1/approvals/{approval['id']}/decision", json=dict(decision='approve'), headers=H('approver')).json()
+    assert result['verification']['result'] == 'partially_resolved'
+    assert 'auth' in result['verification']['summary']
+    assert c.get(f"/api/v1/incidents/{i['id']}", headers=H('viewer')).json()['status'] == 'investigating'
+
 
 def test_unfixable_incident_escalates(c):
     logs = "2026-12-04T10:00:00Z ERROR notification DNS resolution failed for smtp\n2026-12-04T10:00:01Z ERROR notification connection reset by peer"
@@ -115,6 +209,32 @@ def test_unfixable_incident_escalates(c):
     v = c.post(f"/api/v1/incidents/{i['id']}/verify", headers=H("operator")).json()
     assert v["result"] == "verification_failed"                                    # escalate cannot heal; no false success
     assert c.get(f"/api/v1/incidents/{i['id']}", headers=H("viewer")).json()["status"] == "escalated"
+
+def test_verified_simulator_cases_support_future_plans_and_rollback_removes_them(c):
+    first = c.post("/api/v1/simulator/drill", json=dict(pattern="db_pool"), headers=H("operator")).json()
+    c.post(f"/api/v1/incidents/{first['id']}/auto-respond", headers=H("operator"))
+    approval = c.get("/api/v1/approvals/pending", headers=H("viewer")).json()[0]
+    result = c.post(f"/api/v1/approvals/{approval['id']}/decision", json=dict(decision="approve"), headers=H("approver")).json()
+    assert c.post(f"/api/v1/incidents/{first['id']}/verify", headers=H("operator")).json()["result"] == "resolved"
+    second = mk(c, service=first["service"])
+    rca = c.post(f"/api/v1/incidents/{second['id']}/root-cause", headers=H("operator")).json()
+    assert rca["verified_cases"][0]["incident_id"] == first["id"]
+    plan = c.post(f"/api/v1/incidents/{second['id']}/remediation-plan", headers=H("operator")).json()
+    assert plan[0]["plan"]["verified_cases"][0]["incident_id"] == first["id"]
+    assert c.post(f"/api/v1/remediation/{result['remediation']['id']}/rollback", headers=H("approver")).status_code == 200
+    assert c.get(f"/api/v1/incidents/{first['id']}", headers=H("viewer")).json()["status"] == "investigating"
+    assert c.post(f"/api/v1/incidents/{second['id']}/root-cause", headers=H("operator")).json()["verified_cases"] == []
+
+def test_failed_execution_is_escalated_even_without_executed_action(c):
+    i = c.post("/api/v1/simulator/drill", json=dict(pattern="api_timeout"), headers=H("operator")).json()
+    c.post("/api/v1/simulator/transient/5", headers=H("admin"))
+    result = c.post(f"/api/v1/incidents/{i['id']}/auto-respond", headers=H("operator")).json()
+    assert result["awaiting_approval"] == 1
+    approval = c.get("/api/v1/approvals/pending", headers=H("viewer")).json()[0]
+    result = c.post(f"/api/v1/approvals/{approval['id']}/decision", json=dict(decision="approve"), headers=H("approver")).json()
+    assert result["verification"]["result"] == "verification_failed"
+    assert c.get(f"/api/v1/incidents/{i['id']}", headers=H("viewer")).json()["status"] == "escalated"
+    assert any(e["event"] == "Incident escalated" for e in c.get(f"/api/v1/incidents/{i['id']}/audit", headers=H("viewer")).json())
 
 def test_reports(c):
     i = mk(c); assert c.get(f"/api/v1/incidents/{i['id']}/report", headers=H("viewer")).json()["incident"]["id"] == i["id"]
@@ -178,10 +298,13 @@ def test_me_and_drill_and_auto_respond_pause_for_approval(c):
     c.post(f"/api/v1/approvals/{ap['id']}/decision", json=dict(decision="approve"), headers=H("approver"))
     assert c.post(f"/api/v1/incidents/{i['id']}/verify", headers=H("operator")).json()["result"] == "resolved"
 
-def test_auto_respond_low_risk_resolves_without_approval(c):
+def test_auto_respond_low_risk_waits_for_approval(c):
     i = c.post("/api/v1/simulator/drill", json=dict(pattern="api_timeout"), headers=H("operator")).json()
     r = c.post(f"/api/v1/incidents/{i['id']}/auto-respond", headers=H("operator")).json()
-    assert r["awaiting_approval"] == 0 and r["verification"] == "resolved"
+    assert r["awaiting_approval"] == 1 and r["verification"] is None
+    approval = c.get("/api/v1/approvals/pending", headers=H("viewer")).json()[0]
+    result = c.post(f"/api/v1/approvals/{approval['id']}/decision", json=dict(decision="approve"), headers=H("approver")).json()
+    assert result["verification"]["result"] == "resolved"
     assert c.get(f"/api/v1/incidents/{i['id']}", headers=H("viewer")).json()["status"] == "resolved"
 
 def test_auto_respond_on_unfixable_network_fault_escalates(c):

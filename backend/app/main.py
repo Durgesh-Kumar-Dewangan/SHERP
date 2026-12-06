@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from sqlalchemy import select, func, desc, text
+from sqlalchemy import select, func, desc, text, update
 from sqlalchemy.exc import IntegrityError
 import httpx
 from sqlalchemy.orm import Session
@@ -111,6 +111,24 @@ def kb_docs(db, u=None):
     rows = db.scalars(select(Runbook).where(Runbook.owner.in_(["*", o]))).all()
     for r in sorted(rows, key=lambda r: (r.slug, r.owner != "*", r.version)): cur[r.slug] = r      # a user's own version overrides the shared one
     return [dict(row(r)) for r in cur.values()]
+def verified_cases(db, inc, patterns):
+    if not patterns: return []
+    q = select(Incident).where(Incident.id != inc.id, Incident.owner == inc.owner,
+                               Incident.service == inc.service, Incident.status == "resolved").order_by(desc(Incident.resolved_at)).limit(200)
+    cases = []
+    for previous in db.scalars(q):
+        verification = db.scalar(select(Verification).where(Verification.incident_id == previous.id).order_by(desc(Verification.id)))
+        if not verification or verification.result != "resolved" or not verification.remediation_id: continue
+        rem = db.get(Remediation, verification.remediation_id)
+        if not rem or rem.status != "executed" or not rem.before or not verification.after: continue
+        if rem.before.get("healthy") or rem.before.get("error_rate", 0) < 0.02: continue
+        matching = {l["pattern"] for l in logs_of(db, previous.id)} & patterns & set(core.ACTIONS.get(rem.action, {}).get("fixes", []))
+        if not matching: continue
+        cases.append(dict(incident_id=previous.id, patterns=sorted(matching), action=rem.action,
+                          verification_id=verification.id, summary=verification.summary))
+        if len(cases) == 5: break
+    return cases
+
 def get_cfg(db, owner="*"):
     c = db.scalar(select(ProviderConfig).where(ProviderConfig.owner == owner))
     if not c: c = ProviderConfig(owner=owner, primary="none" if prov.hosted() else "ollama"); db.add(c); db.commit()
@@ -202,11 +220,16 @@ def analyse(id: str, db: Session = Depends(get_db), u=Depends(auth("operator")))
     inc = get_inc(db, id, u); logs = logs_of(db, id)
     for e in db.scalars(select(Evidence).where(Evidence.incident_id == id)): db.delete(e)
     docs = kb_docs(db, u)
+    dependencies = core.dependency_health(load_sim(db, inc.owner), inc.service)
+    for dependency in dependencies:
+        health = dependency["health"]
+        db.add(Evidence(incident_id=id, kind="dependency", ref=dependency["service"], summary=f"{dependency['service']}: {'healthy' if health['healthy'] else 'degraded'}", data=health))
     for pid, g in core.group_patterns(logs).items():
         db.add(Evidence(incident_id=id, kind="log_group", ref=pid, summary=f"{len(g['ids'])} record(s): {core.PAT[pid]['cause']}", data=dict(log_ids=g["ids"], first=g["first"], last=g["last"], services=sorted(g["services"]))))
-        for d in core.kb_search(docs, " ".join(core.PAT[pid]["cause"].split()) + " " + inc.service, 2):
-            db.add(Evidence(incident_id=id, kind="knowledge", ref=d["slug"], summary=f"{d['title']} (score {d['score']})", data=dict(slug=d["slug"], version=d["version"], kind=d["kind"])))
-    audit(db, id, u["name"], "Evidence retrieved", dict(log_records=len(logs))); db.commit()
+        matching = next((d for d in docs if d["slug"] == core.PAT[pid]["runbook"] and d["kind"] == "runbook"), None)
+        if matching:
+            db.add(Evidence(incident_id=id, kind="knowledge", ref=matching["slug"], summary=matching["title"], data=dict(slug=matching["slug"], version=matching["version"], kind=matching["kind"], body=matching["body"])))
+    audit(db, id, u["name"], "Evidence retrieved", dict(log_records=len(logs), dependencies=dependencies)); db.commit()
     return [row(e) for e in db.scalars(select(Evidence).where(Evidence.incident_id == id))]
 
 @app.get("/api/v1/incidents/{id}/evidence")
@@ -238,6 +261,7 @@ def root_cause(id: str, db: Session = Depends(get_db), u=Depends(auth("operator"
         if res["text"] and grounded(res["text"], [l["id"] for l in logs]): out["narrative"] = res["text"]; provider = res["provider"]
         elif res["text"]: failures.append(dict(provider=res["provider"], error="Discarded: output was not grounded in stored evidence"))
     out.setdefault("narrative", out["summary"]); out["provider"] = provider; out["provider_failures"] = failures
+    out["verified_cases"] = verified_cases(db, inc, {c.pattern for c in r.causes})
     db.add(Analysis(incident_id=id, kind="rca", data=out, provider=provider))
     audit(db, id, u["name"], "Root cause analysis completed", dict(provider=provider, insufficient=r.insufficient_evidence, top=(r.causes[0].cause if r.causes else None), provider_failures=failures))
     db.commit(); return out
@@ -268,6 +292,10 @@ def remediation_plan(id: str, db: Session = Depends(get_db), u=Depends(auth("ope
     if not a: raise HTTPException(409, "Run root-cause analysis before planning remediation")
     recs = core.plan(core.RCAResult(**{k: a.data[k] for k in ("causes", "insufficient_evidence", "methodology", "investigation_steps")}), inc.service, id)
     for r in recs:
+        supporting = [c for c in a.data.get("verified_cases", []) if c["action"] == r["action"]]
+        if supporting:
+            r["reason"] += f"; {len(supporting)} similar simulator resolution(s) verified previously"
+            r["verified_cases"] = supporting
         if core.classify_action(r["action"]) == "prohibited": continue
         if not db.scalar(select(Remediation).where(Remediation.idempotency_key == r["idempotency_key"])):
             db.add(Remediation(incident_id=id, action=r["action"], service=inc.service, risk_class=r["risk_class"], risk=r["risk"], plan=r, idempotency_key=r["idempotency_key"]))
@@ -282,7 +310,10 @@ def remediation_list(id: str, db: Session = Depends(get_db), u=Depends(auth())):
     get_inc(db, id, u); return [_rem_out(db, r) for r in db.scalars(select(Remediation).where(Remediation.incident_id == id).order_by(Remediation.id))]
 
 def run_rem(db, rem, actor):
-    if rem.service not in core.SERVICES: rem.status, rem.result = "failed", dict(error="precondition: service not registered"); return
+    if rem.service not in core.SERVICES:
+        rem.status, rem.result = "failed", dict(error="precondition: service not registered")
+        inc = get_inc(db, rem.incident_id); inc.status, inc.resolved_at = "escalated", None
+        audit(db, rem.incident_id, "system", "Incident escalated", dict(reason="Service is not registered; human investigation required")); return
     owner = get_inc(db, rem.incident_id).owner; sim = load_sim(db, owner); last = None
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try: before, after = sim.apply(rem.action, rem.service); break
@@ -290,7 +321,9 @@ def run_rem(db, rem, actor):
             last = str(e); audit(db, rem.incident_id, "executor", "Remediation retry", dict(action=rem.action, attempt=attempt, error=last))
     else:
         rem.status, rem.result = "failed", dict(error=last, attempts=MAX_ATTEMPTS); save_sim(db, owner, sim)
-        audit(db, rem.incident_id, "executor", "Remediation failed", dict(action=rem.action, error=last)); return
+        inc = get_inc(db, rem.incident_id); inc.status, inc.resolved_at = "escalated", None
+        audit(db, rem.incident_id, "executor", "Remediation failed", dict(action=rem.action, error=last))
+        audit(db, rem.incident_id, "system", "Incident escalated", dict(reason="Simulator execution failed after retries; human investigation required")); return
     save_sim(db, owner, sim)
     rem.before, rem.after, rem.status, rem.executed_at, rem.result = before, after, "executed", now(), dict(attempts=attempt, executed_by=actor)
     if rem.action == "escalate": get_inc(db, rem.incident_id).status = "escalated"
@@ -302,16 +335,19 @@ def execute(id: int, response: Response, db: Session = Depends(get_db), u=Depend
     if not rem: raise HTTPException(404, "Remediation not found")
     get_inc(db, rem.incident_id, u); cls = core.classify_action(rem.action)
     if cls == "prohibited": raise HTTPException(403, "Prohibited or unsupported action")
-    if rem.status == "executed": return dict(_rem_out(db, rem), idempotent=True)   # no duplicate execution
-    if cls == "sensitive":
-        ap = db.scalar(select(Approval).where(Approval.remediation_id == id).order_by(desc(Approval.id)))
-        if ap is None or ap.status == "rejected" and rem.status != "rejected":
-            ap = Approval(remediation_id=id, incident_id=rem.incident_id, requested_by=u["name"]); db.add(ap)
-            rem.status = "awaiting_approval"; get_inc(db, rem.incident_id).status = "awaiting_approval"
-            audit(db, rem.incident_id, u["name"], "Approval requested", dict(action=rem.action, risk=rem.risk)); db.commit(); response.status_code = 202
-            return dict(_rem_out(db, rem), message="Waiting for human approval")
-        if ap.status == "pending": response.status_code = 202; return dict(_rem_out(db, rem), message="Waiting for human approval")
-        if ap.status == "rejected": raise HTTPException(409, "Approval was rejected")
+    if rem.status == "executed": return dict(_rem_out(db, rem), idempotent=True)
+    approval_required = core.requires_approval(rem.action)
+    if approval_required and rem.status == "awaiting_approval":
+        response.status_code = 202; return dict(_rem_out(db, rem), message="Waiting for human approval")
+    if rem.status != "proposed": raise HTTPException(409, f"Cannot execute remediation in {rem.status} state")
+    next_status = "awaiting_approval" if approval_required else "executing"
+    claimed = db.execute(update(Remediation).where(Remediation.id == id, Remediation.status == "proposed").values(status=next_status))
+    if claimed.rowcount != 1: raise HTTPException(409, "Remediation state changed; refresh and try again")
+    if approval_required:
+        ap = Approval(remediation_id=id, incident_id=rem.incident_id, requested_by=u["name"]); db.add(ap)
+        get_inc(db, rem.incident_id).status = "awaiting_approval"
+        audit(db, rem.incident_id, u["name"], "Approval requested", dict(action=rem.action, risk=rem.risk)); db.commit(); response.status_code = 202
+        return dict(_rem_out(db, rem), message="Waiting for human approval")
     run_rem(db, rem, u["name"]); db.commit(); return _rem_out(db, rem)
 
 @app.post("/api/v1/remediation/{id}/rollback")
@@ -321,6 +357,7 @@ def rollback(id: int, db: Session = Depends(get_db), u=Depends(auth("approver"))
     inc_ = get_inc(db, rem.incident_id, u)
     if rem.status != "executed" or not core.ACTIONS[rem.action]["rollback"]: raise HTTPException(409, "Only executed actions with rollback support can be rolled back")
     sim = load_sim(db, inc_.owner); sim.restore(rem.service, rem.before); save_sim(db, inc_.owner, sim); rem.status = "rolled_back"
+    inc_.status, inc_.resolved_at = "investigating", None
     audit(db, rem.incident_id, u["name"], "Remediation rolled back", dict(action=rem.action, restored=rem.before)); db.commit(); return _rem_out(db, rem)
 
 # ---------- approvals ----------
@@ -340,26 +377,57 @@ def decide(id: int, b: DecisionIn, db: Session = Depends(get_db), u=Depends(auth
     if ap.status != "pending": raise HTTPException(409, f"Already {ap.status}")
     if ap.requested_by == u["name"] and not self_approval(): raise HTTPException(403, "Separation of duties: you cannot decide your own request")
     rem = db.get(Remediation, ap.remediation_id)
-    ap.status = "approved" if b.decision == "approve" else "rejected"; ap.decided_by, ap.decided_at, ap.note = u["name"], now(), b.note
-    audit(db, ap.incident_id, u["name"], f"Approval {ap.status}", dict(action=rem.action, note=b.note))
-    if b.decision == "approve": run_rem(db, rem, u["name"])      # resume the paused workflow
-    else: rem.status = "rejected"
-    db.commit(); return dict(approval=row(ap), remediation=row(rem))
+    if not rem or rem.incident_id != ap.incident_id or not core.requires_approval(rem.action):
+        raise HTTPException(409, "Approval does not match a corrective remediation")
+    status = "approved" if b.decision == "approve" else "rejected"
+    claimed = db.execute(update(Approval).where(Approval.id == id, Approval.status == "pending").values(
+        status=status, decided_by=u["name"], decided_at=now(), note=b.note))
+    if claimed.rowcount != 1: raise HTTPException(409, "Approval has already been decided")
+    next_status = "executing" if b.decision == "approve" else "rejected"
+    claimed = db.execute(update(Remediation).where(Remediation.id == rem.id, Remediation.status == "awaiting_approval").values(status=next_status))
+    if claimed.rowcount != 1: raise HTTPException(409, "Remediation is no longer awaiting approval")
+    audit(db, ap.incident_id, u["name"], f"Approval {status}", dict(action=rem.action, note=b.note))
+    verification = None
+    if b.decision == "approve":
+        run_rem(db, rem, u["name"])
+        db.flush()
+        unfinished = db.scalar(select(func.count(Remediation.id)).where(
+            Remediation.incident_id == ap.incident_id,
+            Remediation.status.in_(["proposed", "awaiting_approval", "executing"])))
+        if not unfinished: verification = verify(ap.incident_id, db, u)
+    else:
+        inc = get_inc(db, ap.incident_id); inc.status, inc.resolved_at = "escalated", None
+        audit(db, ap.incident_id, "system", "Incident escalated", dict(reason="Remediation rejected; human investigation required"))
+    db.commit(); return dict(approval=row(ap), remediation=row(rem), verification=verification)
 
 # ---------- verification ----------
 @app.post("/api/v1/incidents/{id}/verify")
 def verify(id: str, db: Session = Depends(get_db), u=Depends(auth("operator"))):
     inc = get_inc(db, id, u)
+    blocked = db.scalar(select(Remediation).where(Remediation.incident_id == id, Remediation.status.in_(["failed", "rejected"])).order_by(desc(Remediation.id)))
+    unfinished = db.scalar(select(Remediation.id).where(Remediation.incident_id == id, Remediation.status.in_(["proposed", "awaiting_approval", "executing"])).limit(1))
+    if unfinished and not blocked:
+        raise HTTPException(409, "Remediation is still pending; complete the plan before verifying recovery")
     rem = db.scalar(select(Remediation).where(Remediation.incident_id == id, Remediation.status == "executed", Remediation.action != "request_diagnostics").order_by(desc(Remediation.id)))
-    if not rem:
+    if blocked:
+        inc.status, inc.resolved_at = "escalated", None
+        v = Verification(incident_id=id, remediation_id=blocked.id, result="verification_failed", summary=f"Remediation was {blocked.status}; escalated for human investigation.")
+    elif not rem:
         v = Verification(incident_id=id, result="awaiting_investigation", summary="No executed remediation to verify; further investigation is needed.")
     else:
-        after = load_sim(db, inc.owner).health(inc.service); res = core.verify_result(rem.before, after)
+        sim = load_sim(db, inc.owner)
+        after = sim.health(inc.service)
+        dependencies = core.dependency_health(sim, inc.service)
+        unhealthy = [d["service"] for d in dependencies if not d["health"]["healthy"] or d["health"]["error_rate"] >= 0.02]
+        res = "verification_failed" if rem.action == "escalate" else core.verify_result(rem.before, after)
+        if res == "resolved" and unhealthy: res = "partially_resolved"
+        dependency_summary = f"; unhealthy dependencies: {', '.join(unhealthy)}" if unhealthy else "; dependencies healthy"
         v = Verification(incident_id=id, remediation_id=rem.id, result=res, before=rem.before, after=after,
-                         summary=f"{res.replace('_', ' ')}: error rate {rem.before['error_rate']:.1%} -> {after['error_rate']:.1%}, latency {rem.before['latency_ms']}ms -> {after['latency_ms']}ms")
+                         summary=f"{res.replace('_', ' ')}: error rate {rem.before['error_rate']:.1%} -> {after['error_rate']:.1%}, latency {rem.before['latency_ms']}ms -> {after['latency_ms']}ms{dependency_summary}")
+        audit(db, id, u["name"], "Dependencies checked", dict(stage="verification", dependencies=dependencies))
         if res == "resolved": inc.status, inc.resolved_at = "resolved", now()
-        elif res == "verification_failed": inc.status = "escalated"
-        else: inc.status = "investigating"
+        elif res == "verification_failed": inc.status, inc.resolved_at = "escalated", None
+        else: inc.status, inc.resolved_at = "investigating", None
     db.add(v); audit(db, id, u["name"], "Recovery verified", dict(result=v.result, summary=v.summary)); db.commit(); return row(v)
 @app.get("/api/v1/incidents/{id}/recovery")
 def recovery(id: str, db: Session = Depends(get_db), u=Depends(auth())):
@@ -508,14 +576,14 @@ def drill(b: DrillIn, db: Session = Depends(get_db), u=Depends(auth("operator"))
 
 @app.post("/api/v1/incidents/{id}/auto-respond")
 def auto_respond(id: str, db: Session = Depends(get_db), u=Depends(auth("operator"))):
-    """analyse -> classify -> root cause -> plan -> run non-sensitive actions -> request approval for sensitive ones -> verify if nothing is waiting."""
+    """Collect evidence, diagnose, plan, request approval for corrective actions, and verify recovery."""
     get_inc(db, id, u); analyse(id, db, u); classify(id, db, u); root_cause(id, db, u); remediation_plan(id, db, u)
     for r in list(db.scalars(select(Remediation).where(Remediation.incident_id == id, Remediation.status == "proposed"))):
         execute(r.id, Response(), db, u)
     waiting = db.scalar(select(func.count(Remediation.id)).where(Remediation.incident_id == id, Remediation.status == "awaiting_approval"))
     v = None
     if not waiting: v = verify(id, db, u)["result"]
-    msg = f"{waiting} sensitive action(s) are waiting for human approval" if waiting else f"Verification: {v.replace('_', ' ')}"
+    msg = f"{waiting} corrective action(s) are waiting for human approval" if waiting else f"Verification: {v.replace('_', ' ')}"
     return dict(message=msg, awaiting_approval=waiting, verification=v)
 
 STATIC = Path(__file__).resolve().parent.parent.parent / "public"
