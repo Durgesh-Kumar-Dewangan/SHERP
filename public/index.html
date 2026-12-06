@@ -271,7 +271,7 @@ document.addEventListener('click',e=>{const t=e.target.closest('[data-r],[data-o
  if(k==='step')run(()=>step(a));
  if(k==='exec1')run(async()=>{const r=await ep(`/remediation/${a}/execute`);toast(r.message||'Executed')});
  if(k==='rb')run(async()=>{await ep(`/remediation/${a}/rollback`);toast('Rolled back')});
- if(k==='dec')run(async()=>{const r=await ep(`/approvals/${a}/decision`,'POST',{decision:D.d});toast('Request '+r.approval.status);if(D.d==='approve'&&can('operator'))await ep(`/incidents/${r.approval.incident_id}/verify`).then(v=>toast('Verification: '+v.result.replace(/_/g,' ')))});
+ if(k==='dec')run(async()=>{const r=await ep(`/approvals/${a}/decision`,'POST',{decision:D.d});toast(r.verification?'Verification: '+r.verification.result.replace(/_/g,' '):'Request '+r.approval.status)});
  if(k==='rep')download(a);
  if(k==='zi'){S.zoom=Math.min(1.6,S.zoom+.15);view()}if(k==='zo'){S.zoom=Math.max(.4,S.zoom-.15);view()}if(k==='fit'){const c=$('#cv');S.zoom=Math.min(1,c.clientWidth/960,c.clientHeight/480);S.pan=[10,10];view()}
  if(k==='inject')run(async()=>{await ep('/simulator/inject','POST',{service:$('#isvc').value,pattern:$('#ipat').value});toast('Fault injected')});

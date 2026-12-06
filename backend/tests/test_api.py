@@ -144,6 +144,30 @@ def test_approval_verifies_recovery_without_browser(c):
     assert c.get(f"/api/v1/incidents/{i['id']}", headers=H("viewer")).json()["status"] == "resolved"
 
 
+def test_verification_does_not_override_pending_or_rejected_remediation(c):
+    from app.db import Incident, Remediation
+    incident = c.post("/api/v1/simulator/drill", json=dict(pattern="db_pool"), headers=H("operator")).json()
+    incident_id = incident["id"]
+    c.post(f"/api/v1/incidents/{incident_id}/auto-respond", headers=H("operator"))
+    approval = c.get("/api/v1/approvals/pending", headers=H("viewer")).json()[0]
+    assert c.post(f"/api/v1/approvals/{approval['id']}/decision", json=dict(decision="approve"), headers=H("approver")).json()["verification"]["result"] == "resolved"
+    with SessionLocal() as db:
+        db.get(Incident, incident_id).status = "awaiting_approval"
+        extra = Remediation(incident_id=incident_id, action="refresh_pool", service=incident["service"], risk_class="sensitive", risk="high", status="awaiting_approval", plan={}, idempotency_key=f"{incident_id}-extra")
+        db.add(extra); db.commit(); extra_id = extra.id
+    before = len(c.get(f"/api/v1/incidents/{incident_id}/recovery", headers=H("viewer")).json())
+    assert c.post(f"/api/v1/incidents/{incident_id}/verify", headers=H("operator")).status_code == 409
+    assert c.get(f"/api/v1/incidents/{incident_id}", headers=H("viewer")).json()["status"] == "awaiting_approval"
+    assert len(c.get(f"/api/v1/incidents/{incident_id}/recovery", headers=H("viewer")).json()) == before
+    with SessionLocal() as db:
+        db.get(Remediation, extra_id).status = "rejected"
+        db.get(Incident, incident_id).status = "escalated"
+        db.commit()
+    result = c.post(f"/api/v1/incidents/{incident_id}/verify", headers=H("operator")).json()
+    assert result["result"] == "verification_failed" and result["remediation_id"] == extra_id
+    assert c.get(f"/api/v1/incidents/{incident_id}", headers=H("viewer")).json()["status"] == "escalated"
+
+
 def test_healthy_baseline_is_not_proof_of_recovery(c):
     i = mk(c); investigate(c, i["id"])
     rid = c.get(f"/api/v1/incidents/{i['id']}/remediation", headers=H("viewer")).json()[0]["id"]

@@ -398,10 +398,14 @@ def decide(id: int, b: DecisionIn, db: Session = Depends(get_db), u=Depends(auth
 @app.post("/api/v1/incidents/{id}/verify")
 def verify(id: str, db: Session = Depends(get_db), u=Depends(auth("operator"))):
     inc = get_inc(db, id, u)
-    rem = db.scalar(select(Remediation).where(Remediation.incident_id == id, Remediation.status.in_(["executed", "failed"]), Remediation.action != "request_diagnostics").order_by(desc(Remediation.id)))
-    if rem and rem.status == "failed":
+    blocked = db.scalar(select(Remediation).where(Remediation.incident_id == id, Remediation.status.in_(["failed", "rejected"])).order_by(desc(Remediation.id)))
+    unfinished = db.scalar(select(Remediation.id).where(Remediation.incident_id == id, Remediation.status.in_(["proposed", "awaiting_approval", "executing"])).limit(1))
+    if unfinished and not blocked:
+        raise HTTPException(409, "Remediation is still pending; complete the plan before verifying recovery")
+    rem = db.scalar(select(Remediation).where(Remediation.incident_id == id, Remediation.status == "executed", Remediation.action != "request_diagnostics").order_by(desc(Remediation.id)))
+    if blocked:
         inc.status, inc.resolved_at = "escalated", None
-        v = Verification(incident_id=id, remediation_id=rem.id, result="verification_failed", summary="Remediation failed before execution; escalated for human investigation.")
+        v = Verification(incident_id=id, remediation_id=blocked.id, result="verification_failed", summary=f"Remediation was {blocked.status}; escalated for human investigation.")
     elif not rem:
         v = Verification(incident_id=id, result="awaiting_investigation", summary="No executed remediation to verify; further investigation is needed.")
     else:
