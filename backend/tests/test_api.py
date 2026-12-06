@@ -51,7 +51,9 @@ def test_knowledge_search_and_versions(c):
 
 def test_evidence_links_logs_and_runbooks(c):
     i = mk(c); ev = c.post(f"/api/v1/incidents/{i['id']}/analyse", headers=H("operator")).json()
-    assert {e["kind"] for e in ev} == {"log_group", "knowledge"}
+    assert {e["kind"] for e in ev} == {"log_group", "knowledge", "dependency"}
+    assert any(e["ref"] == "RB-DB-007" and e["data"]["body"] for e in ev)
+    assert {e["ref"] for e in ev if e["kind"] == "dependency"} == {"database", "auth"}
 
 def test_planning_uses_registry_and_risk_classes(c):
     i = mk(c); investigate(c, i["id"]); rems = c.get(f"/api/v1/incidents/{i['id']}/remediation", headers=H("viewer")).json()
@@ -86,15 +88,21 @@ def test_rejection_blocks_execution(c):
     assert c.post(f"/api/v1/remediation/{rid}/execute", headers=H("operator")).status_code == 409
     assert c.get("/api/v1/simulator/state", headers=H("viewer")).json()["purchase-order"]["healthy"] is True
 
-def test_low_risk_runs_without_approval_and_retry_policy(c):
+def test_corrective_actions_require_approval_and_retry_policy(c):
     logs = "2026-12-04T10:00:00Z ERROR payment 504 Gateway Timeout from erp\n2026-12-04T10:00:01Z ERROR payment upstream request timed out after 8000ms\n2026-12-04T10:00:02Z ERROR payment deadline exceeded"
     i = mk(c, logs=logs, service="payment"); investigate(c, i["id"]); c.post("/api/v1/simulator/inject", json=dict(service="payment", pattern="api_timeout"), headers=H("admin"))
     rid = c.get(f"/api/v1/incidents/{i['id']}/remediation", headers=H("viewer")).json()[0]["id"]
-    c.post("/api/v1/simulator/transient/2", headers=H("admin"))               # two transient failures, third attempt succeeds
-    r = c.post(f"/api/v1/remediation/{rid}/execute", headers=H("operator")); assert r.status_code == 200 and r.json()["status"] == "executed" and r.json()["result"]["attempts"] == 3
+    c.post("/api/v1/simulator/transient/2", headers=H("admin"))
+    assert c.post(f"/api/v1/remediation/{rid}/execute", headers=H("operator")).status_code == 202
+    assert c.get("/api/v1/simulator/state", headers=H("viewer")).json()["payment"]["fault"] == "api_timeout"
+    approval = c.get("/api/v1/approvals/pending", headers=H("viewer")).json()[0]
+    r = c.post(f"/api/v1/approvals/{approval['id']}/decision", json=dict(decision="approve"), headers=H("approver")).json()
+    assert r["remediation"]["status"] == "executed" and r["remediation"]["result"]["attempts"] == 3
     j = mk(c, logs=logs, service="payment"); investigate(c, j["id"]); rid2 = c.get(f"/api/v1/incidents/{j['id']}/remediation", headers=H("viewer")).json()[0]["id"]
     c.post("/api/v1/simulator/transient/5", headers=H("admin"))
-    assert c.post(f"/api/v1/remediation/{rid2}/execute", headers=H("operator")).json()["status"] == "failed"
+    assert c.post(f"/api/v1/remediation/{rid2}/execute", headers=H("operator")).status_code == 202
+    approval = c.get("/api/v1/approvals/pending", headers=H("viewer")).json()[0]
+    assert c.post(f"/api/v1/approvals/{approval['id']}/decision", json=dict(decision="approve"), headers=H("approver")).json()["remediation"]["status"] == "failed"
 
 def test_rollback_restores_state(c):
     i = mk(c); investigate(c, i["id"]); c.post("/api/v1/simulator/inject", json=dict(service="purchase-order", pattern="db_pool"), headers=H("admin"))
@@ -178,6 +186,21 @@ def test_healthy_baseline_is_not_proof_of_recovery(c):
     assert c.get(f"/api/v1/incidents/{i['id']}", headers=H("viewer")).json()["status"] == "investigating"
 
 
+def test_unhealthy_dependency_prevents_resolution(c):
+    c.post('/api/v1/simulator/inject', json=dict(service='auth', pattern='config'), headers=H('admin'))
+    i = mk(c)
+    c.post('/api/v1/simulator/inject', json=dict(service='purchase-order', pattern='db_pool'), headers=H('admin'))
+    response = c.post(f"/api/v1/incidents/{i['id']}/auto-respond", headers=H('operator')).json()
+    assert response['awaiting_approval'] == 1
+    evidence = c.get(f"/api/v1/incidents/{i['id']}/evidence", headers=H('viewer')).json()
+    assert any(e['kind'] == 'dependency' and e['ref'] == 'auth' and not e['data']['healthy'] for e in evidence)
+    approval = c.get('/api/v1/approvals/pending', headers=H('viewer')).json()[0]
+    result = c.post(f"/api/v1/approvals/{approval['id']}/decision", json=dict(decision='approve'), headers=H('approver')).json()
+    assert result['verification']['result'] == 'partially_resolved'
+    assert 'auth' in result['verification']['summary']
+    assert c.get(f"/api/v1/incidents/{i['id']}", headers=H('viewer')).json()['status'] == 'investigating'
+
+
 def test_unfixable_incident_escalates(c):
     logs = "2026-12-04T10:00:00Z ERROR notification DNS resolution failed for smtp\n2026-12-04T10:00:01Z ERROR notification connection reset by peer"
     i = mk(c, logs=logs, service="notification"); investigate(c, i["id"]); c.post("/api/v1/simulator/inject", json=dict(service="notification", pattern="network"), headers=H("admin"))
@@ -206,7 +229,10 @@ def test_failed_execution_is_escalated_even_without_executed_action(c):
     i = c.post("/api/v1/simulator/drill", json=dict(pattern="api_timeout"), headers=H("operator")).json()
     c.post("/api/v1/simulator/transient/5", headers=H("admin"))
     result = c.post(f"/api/v1/incidents/{i['id']}/auto-respond", headers=H("operator")).json()
-    assert result["verification"] == "verification_failed"
+    assert result["awaiting_approval"] == 1
+    approval = c.get("/api/v1/approvals/pending", headers=H("viewer")).json()[0]
+    result = c.post(f"/api/v1/approvals/{approval['id']}/decision", json=dict(decision="approve"), headers=H("approver")).json()
+    assert result["verification"]["result"] == "verification_failed"
     assert c.get(f"/api/v1/incidents/{i['id']}", headers=H("viewer")).json()["status"] == "escalated"
     assert any(e["event"] == "Incident escalated" for e in c.get(f"/api/v1/incidents/{i['id']}/audit", headers=H("viewer")).json())
 
@@ -272,10 +298,13 @@ def test_me_and_drill_and_auto_respond_pause_for_approval(c):
     c.post(f"/api/v1/approvals/{ap['id']}/decision", json=dict(decision="approve"), headers=H("approver"))
     assert c.post(f"/api/v1/incidents/{i['id']}/verify", headers=H("operator")).json()["result"] == "resolved"
 
-def test_auto_respond_low_risk_resolves_without_approval(c):
+def test_auto_respond_low_risk_waits_for_approval(c):
     i = c.post("/api/v1/simulator/drill", json=dict(pattern="api_timeout"), headers=H("operator")).json()
     r = c.post(f"/api/v1/incidents/{i['id']}/auto-respond", headers=H("operator")).json()
-    assert r["awaiting_approval"] == 0 and r["verification"] == "resolved"
+    assert r["awaiting_approval"] == 1 and r["verification"] is None
+    approval = c.get("/api/v1/approvals/pending", headers=H("viewer")).json()[0]
+    result = c.post(f"/api/v1/approvals/{approval['id']}/decision", json=dict(decision="approve"), headers=H("approver")).json()
+    assert result["verification"]["result"] == "resolved"
     assert c.get(f"/api/v1/incidents/{i['id']}", headers=H("viewer")).json()["status"] == "resolved"
 
 def test_auto_respond_on_unfixable_network_fault_escalates(c):
